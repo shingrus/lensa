@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Lensa</title>
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <div id="map"></div>
+  <div class="panel" id="panel">
+    <div class="brand">Lensa</div>
+    <div id="auth-out">
+      <form id="login">
+        <input id="email" type="email" placeholder="you@example.com" required autocomplete="email">
+        <button>Send sign-in link</button>
+      </form>
+      <div id="login-msg" class="msg"></div>
+    </div>
+    <div id="auth-in" hidden>
+      <div class="msg">Signed in as <b id="me"></b></div>
+      <button id="import">Load OSM POIs in view</button>
+      <button id="logout" class="ghost">Sign out</button>
+    </div>
+    <div class="row">
+      <button id="locate" class="ghost">My location</button>
+      <button id="london" class="ghost">London</button>
+    </div>
+    <div id="status" class="msg"></div>
+  </div>
+  <script src="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

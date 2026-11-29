@@ -1,0 +1,15 @@
+:root { --ink: #23422f; --accent: #ff7a59; --card: rgba(255,255,255,0.92); }
+html, body { margin: 0; height: 100%; font-family: ui-rounded, "SF Pro Rounded", system-ui, sans-serif; color: var(--ink); }
+#map { position: absolute; inset: 0; }
+.panel { position: absolute; top: 12px; left: 12px; width: min(300px, calc(100vw - 24px)); box-sizing: border-box;
+  background: var(--card); border-radius: 18px; padding: 14px; box-shadow: 0 6px 24px rgba(0,0,0,.15); }
+.brand { font-weight: 800; font-size: 22px; letter-spacing: .02em; margin-bottom: 8px; }
+form, .row { display: flex; gap: 6px; flex-wrap: wrap; }
+input { flex: 1; min-width: 0; border: 2px solid #cfe3d4; border-radius: 12px; padding: 8px 10px; font: inherit; }
+button { border: 0; border-radius: 12px; padding: 8px 12px; font: inherit; font-weight: 700; background: var(--accent); color: #fff; cursor: pointer; margin-top: 6px; }
+button.ghost { background: #e6f3ea; color: var(--ink); }
+button:disabled { opacity: .5; }
+.msg { font-size: 13px; margin-top: 6px; word-break: break-all; }
+.maplibregl-popup-content { border-radius: 14px; font-family: inherit; padding: 10px 14px; }
+.player { width: 22px; height: 22px; border-radius: 50%; background: #3b82f6; border: 4px solid #fff; box-shadow: 0 0 0 0 rgba(59,130,246,.6); animation: pulse 2s infinite; }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(59,130,246,.6); } 70% { box-shadow: 0 0 0 18px rgba(59,130,246,0); } 100% { box-shadow: 0 0 0 0 rgba(59,130,246,0); } }
