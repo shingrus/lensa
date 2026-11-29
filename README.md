@@ -7,7 +7,8 @@ magic-link auth, and a MapLibre page that shows a stylized map and the POIs arou
 
 ## Stack
 
-- **Node 20+ / Fastify** API (`server/`), plain JavaScript ESM, no build step.
+- **Go 1.24** server (`server/`), one binary with subcommands `serve`, `migrate`, `seed`. Standard library HTTP router,
+  `pgx` for Postgres. The map page and SQL migrations are embedded, so the binary is all you deploy.
 - **Postgres 16 + PostGIS** (`docker-compose.yml`). POIs live in `pois` with a `geography(Point)` GiST index.
 - **OpenStreetMap via Overpass** for POI seeding, scoped to Greater London by default.
 - **MapLibre GL JS** on the web, with our own cartoon-style map (`server/public/style.json`) drawn on
@@ -20,17 +21,16 @@ magic-link auth, and a MapLibre page that shows a stylized map and the POIs arou
 docker compose up -d            # Postgres + PostGIS on :5432
 cd server
 cp .env.example .env
-npm install
-npm run seed:london             # pulls London POIs from Overpass (~90 tiles, a few minutes)
-npm run dev                     # http://localhost:3000
+go run ./cmd/lensa seed -london # pulls London POIs from Overpass (45 tiles, a few minutes)
+go run ./cmd/lensa serve        # http://localhost:3000
 ```
 
-Quicker seed for one spot: `npm run seed -- --lat 51.5074 --lon -0.1278 --radius 2000`.
-Offline/test data: `npm run seed -- --file fixtures/sample-overpass.json`.
+Quicker seed for one spot: `go run ./cmd/lensa seed -lat 51.5074 -lon -0.1278 -radius 2000`.
+Offline/test data: `go run ./cmd/lensa seed -file fixtures/sample-overpass.json`.
 
 Without `SMTP_URL` the sign-in link is printed in the server log and shown on the page (dev mode).
 
-Tests (needs the database running): `npm test`.
+Tests: `go test ./...` (the API tests use the database from `docker compose` and are skipped if it isn't running).
 
 ## API
 
@@ -49,7 +49,14 @@ Tests (needs the database running): `npm test`.
 For iOS Universal Links, `PUBLIC_URL` must be the real https domain that serves the AASA file, and the app
 needs the `applinks:<domain>` associated-domains entitlement.
 
+## How "what's around me" works
+
+`pois.geom` is a PostGIS `geography(Point)` with a GiST index (an R-tree of bounding boxes). `/api/pois/nearby`
+runs `ST_DWithin(geom, me, radius)`, which uses the index to jump to the handful of rows near you, then orders by
+`geom <-> me` (index-assisted distance). It never scans the table. The client should fetch a ~1 km ring and refetch
+only after the player has moved a few hundred metres, not on every GPS update.
+
 ## POI categories
 
-OSM tags are mapped to coarse game categories in `server/src/osm.js` (`POI_KINDS`):
+OSM tags are mapped to coarse game categories in `server/internal/osm/osm.go` (`POI_KINDS`):
 landmark, culture, nature, food, civic, sport, transit. Shops and other everyday places are left out on purpose.
