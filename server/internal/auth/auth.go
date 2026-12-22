@@ -15,6 +15,7 @@ import (
 	"net/smtp"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,6 +33,7 @@ const (
 var (
 	ErrInvalidEmail = errors.New("invalid_email")
 	ErrTooMany      = errors.New("too_many_requests")
+	ErrSMTPURL      = errors.New("SMTP_URL is not a valid smtp://user:password@host:port URL (percent-encode special characters in the user and password)")
 	emailRE         = regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`)
 )
 
@@ -85,8 +87,23 @@ func (s *Service) RequestLink(ctx context.Context, rawEmail string) (devLink str
 	return "", s.send(email, "Your Lensa sign-in link", body)
 }
 
+// ParseSMTPURL checks an SMTP_URL. The error never quotes it, since it carries the password and errors
+// are logged: url.Parse's own error holds the whole URL. A path, query or fragment is refused because
+// an unencoded /, ? or # in a password ends the host part there, leaving pieces of the password as the host.
+func ParseSMTPURL(raw string) (*url.URL, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "smtp" || u.Hostname() == "" || u.Opaque != "" ||
+		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return nil, ErrSMTPURL
+	}
+	if port, err := strconv.ParseUint(u.Port(), 10, 16); err != nil || port == 0 {
+		return nil, ErrSMTPURL
+	}
+	return u, nil
+}
+
 func (s *Service) send(to, subject, body string) error {
-	u, err := url.Parse(s.SMTPURL)
+	u, err := ParseSMTPURL(s.SMTPURL)
 	if err != nil {
 		return err
 	}

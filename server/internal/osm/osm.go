@@ -150,12 +150,25 @@ func (c *Client) Fetch(ctx context.Context, b BBox) ([]Element, error) {
 	return data.Elements, nil
 }
 
+// upsertLock is the advisory lock key that makes Upsert calls take turns. Without it, two concurrent
+// imports would each rank a tile without seeing the other's places, or deadlock.
+const upsertLock int64 = 0x6c656e7362
+
 // Upsert writes POIs in chunks, keyed on (osm_type, osm_id), then re-ranks places within their map tiles.
+// It is one transaction: a failed seed leaves nothing behind, so it gets retried.
 func Upsert(ctx context.Context, pool *pgxpool.Pool, pois []POI) (int, error) {
 	const chunk = 500
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx) // does nothing after Commit
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, upsertLock); err != nil {
+		return 0, err
+	}
 	for i := 0; i < len(pois); i += chunk {
 		rows, _ := json.Marshal(pois[i:min(i+chunk, len(pois))])
-		_, err := pool.Exec(ctx, `
+		_, err := tx.Exec(ctx, `
 			INSERT INTO pois (osm_type, osm_id, name, kind, category, tags, geom)
 			SELECT r.osm_type, r.osm_id, r.name, r.kind, r.category, r.tags,
 			       ST_SetSRID(ST_MakePoint(r.lon, r.lat), 4326)::geography
@@ -167,7 +180,10 @@ func Upsert(ctx context.Context, pool *pgxpool.Pool, pois []POI) (int, error) {
 			return 0, err
 		}
 	}
-	if _, err := pool.Exec(ctx, `SELECT rank_pois()`); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT rank_pois()`); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return 0, err
 	}
 	return len(pois), nil

@@ -1,0 +1,179 @@
+# A release is a pushed git tag `server-*` (e.g. server-2026-12-22), or the Run workflow button.
+# The rolling release we publish to has the tag `server`, which does not match `server-*` (the hyphen
+# is needed), and a tag made with github.token never starts a workflow anyway, so publishing cannot
+# trigger itself. infra/lensa-update on the server installs what is published here.
+name: Publish server binary
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['server-*']
+
+# GitHub keeps one pending run per group and drops the older one. So refs that never publish get a
+# group of their own, and releases (main and server-* tags) share one, so they publish in order.
+concurrency:
+  group: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/server-')) && 'server-release' || format('server-check-{0}', github.ref) }}
+  cancel-in-progress: false
+
+jobs:
+  # Runs the code of the ref, so it has no write access.
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      publish: ${{ steps.gate.outputs.publish }}
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: lensa
+          POSTGRES_PASSWORD: lensa
+          POSTGRES_DB: lensa
+        ports:
+          - 5432:5432
+        # -h localhost: the image's setup server listens on the socket only.
+        options: >-
+          --health-cmd "pg_isready -h localhost -U lensa -d lensa"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # Publish only from main, or for a server-* tag whose commit is already on main.
+      # Other refs only test and build.
+      - name: Gate
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          publish=false
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            publish=true
+            echo "publish: run on main"
+          elif [ "${GITHUB_REF_TYPE:-}" = "tag" ] && [[ "$GITHUB_REF" == refs/tags/server-* ]]; then
+            if ! [[ "$GITHUB_REF_NAME" =~ ^server-[A-Za-z0-9._-]+$ ]]; then
+              echo "no publish: tag name must match server-[A-Za-z0-9._-]+"
+              exit 1
+            fi
+            if ! git rev-parse --verify --quiet refs/remotes/origin/main >/dev/null; then
+              echo "no publish: origin/main is not available"
+            elif git merge-base --is-ancestor "$(git rev-parse HEAD)" refs/remotes/origin/main; then
+              publish=true
+              echo "publish: tag ${GITHUB_REF_NAME} is on a main commit"
+            else
+              echo "no publish: tag ${GITHUB_REF_NAME} is not on main"
+            fi
+          else
+            echo "no publish: ${GITHUB_REF} is not main or a server-* tag"
+          fi
+          echo "publish=${publish}" >> "$GITHUB_OUTPUT"
+
+      # Not go-version-file: go.mod says 1.25.0, which would install exactly that unpatched release.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.x'
+          cache-dependency-path: server/go.sum
+
+      - name: Check and test
+        shell: bash
+        working-directory: server
+        env:
+          DATABASE_URL: postgres://lensa:lensa@localhost:5432/lensa
+        run: |
+          set -euo pipefail
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "gofmt needed for:" >&2
+            echo "$unformatted" >&2
+            exit 1
+          fi
+          go vet ./...
+          # pipefail keeps go test's status through tee.
+          go test -count=1 -race -v ./... 2>&1 | tee "$RUNNER_TEMP/test.log"
+          # The API tests skip, and still pass, when Postgres is not reachable.
+          if grep -n -- '--- SKIP' "$RUNNER_TEMP/test.log"; then
+            echo "skipped tests are not allowed here" >&2
+            exit 1
+          fi
+
+      - name: Check the server scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          shellcheck infra/init-lensa.sh infra/lensa-update infra/lensa-cf-ips infra/lensa-seed infra/test/updater-test.sh
+          bash infra/test/updater-test.sh
+
+      - name: Build
+        shell: bash
+        working-directory: server
+        run: |
+          set -euo pipefail
+          # On a tag the version is <tag>@<sha>, otherwise the bare sha (no spaces:
+          # the updater compares it exactly).
+          sha="$(git rev-parse HEAD)"
+          version="$sha"
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            version="${GITHUB_REF_NAME}@${sha}"
+          fi
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${version}" -o ../dist/lensa-linux-amd64 ./cmd/lensa
+          # A build that does not report its version would be condemned by the updater.
+          [ "$(../dist/lensa-linux-amd64 -version)" = "$version" ]
+          cd ../dist
+          sha256sum lensa-linux-amd64 > lensa-linux-amd64.sha256
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: server
+          path: dist
+
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          built="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            notes="Tag ${GITHUB_REF_NAME}, commit ${GITHUB_SHA}, built ${built} by run ${GITHUB_RUN_ID}."
+          else
+            notes="Commit ${GITHUB_SHA}, built ${built} by run ${GITHUB_RUN_ID}."
+          fi
+          if ! out="$(gh release view server --json tagName 2>&1)"; then
+            if grep -qi 'release not found' <<<"$out"; then
+              gh release create server --title "Server binary" --notes "$notes" --target "$GITHUB_SHA" --latest=false
+            else
+              echo "$out" >&2
+              exit 1
+            fi
+          fi
+          # The tag is not moved: with github.token, moving a ref across a change
+          # to .github/workflows can be refused. The commit is in the notes and /health.
+          # Binary first, then its checksum: a new checksum always has its binary.
+          # During an upload the binary can be missing for a moment, or newer than
+          # the checksum; the updater on the server treats a 404 or a checksum
+          # mismatch as "try again later", never as a failed release.
+          gh release upload server dist/lensa-linux-amd64 --clobber
+          gh release upload server dist/lensa-linux-amd64.sha256 --clobber
+          gh release edit server --latest=false --notes "$notes"

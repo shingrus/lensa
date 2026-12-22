@@ -41,6 +41,10 @@ Without `SMTP_URL` the sign-in link is printed in the server log and shown on th
 Tests: `go test ./...` (the API tests create their own `lensa_test` database on the `docker compose` Postgres, so your
 seeded data is untouched; they are skipped if it isn't running).
 
+## Deploy
+
+One Ubuntu 24.04 VM behind Cloudflare: see [infra/README.md](infra/README.md).
+
 ## API
 
 | Method | Path | Notes |

@@ -1,6 +1,7 @@
 // Command lensa is the Lensa game server.
 //
 //	lensa serve                         run the API and map page (default)
+//	lensa -version                      print the build version
 //	lensa migrate                       apply DB migrations
 //	lensa seed -central                 load central London from testdata/central-london.csv (no network)
 //	lensa seed -london                  load Greater London (downloads once, then uses data/london.csv)
@@ -17,6 +18,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -32,7 +34,15 @@ import (
 	"github.com/shingrus/lensa/server/web"
 )
 
+// version is stamped by the build with -ldflags "-X main.version=...".
+var version = "dev"
+
 func main() {
+	// Before anything else: the updater asks a new build for its version with no settings or database around.
+	if len(os.Args) > 1 && (os.Args[1] == "-version" || os.Args[1] == "--version") {
+		fmt.Println(version)
+		return
+	}
 	loadDotEnv(".env")
 	cmd := "serve"
 	args := os.Args[1:]
@@ -64,6 +74,19 @@ func env(key, def string) string {
 		return v
 	}
 	return def
+}
+
+func publicURL() string { return env("PUBLIC_URL", "http://localhost:"+env("PORT", "3000")) }
+
+// listenAddr lets a deployment pick the whole address, e.g. a localhost-only port behind nginx.
+func listenAddr() string { return env("LISTEN", ":"+env("PORT", "3000")) }
+
+// checkMail stops a public server from starting in dev mode. An https PUBLIC_URL is taken to mean public.
+func checkMail(publicURL, smtpURL string) error {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(publicURL)), "https:") && strings.TrimSpace(smtpURL) == "" {
+		return errors.New("SMTP_URL must be set when PUBLIC_URL is https: without SMTP the API hands the sign-in link to whoever asks, so anyone could sign in as anyone")
+	}
+	return nil
 }
 
 // loadDotEnv sets KEY=VALUE lines from a .env file without overriding the real environment.
@@ -102,31 +125,59 @@ func withDB(ctx context.Context, fn func(*api.Server) error) error {
 	return fn(&api.Server{
 		DB: pool,
 		Auth: &auth.Service{
-			DB: pool, PublicURL: env("PUBLIC_URL", "http://localhost:"+env("PORT", "3000")),
+			DB: pool, PublicURL: publicURL(),
 			SMTPURL: os.Getenv("SMTP_URL"), MailFrom: env("MAIL_FROM", "Lensa <login@example.com>"),
 		},
 		OSM:         osm.NewClient(os.Getenv("OVERPASS_URL")),
 		POIsPerTile: perTile,
 		AppleAppID:  env("APPLE_APP_ID", "ABCDE12345.com.example.lensa"),
 		Static:      web.Files,
+		Version:     version,
 	})
 }
 
 func serve(ctx context.Context) error {
-	return withDB(ctx, func(p *api.Server) error {
-		srv := &http.Server{Addr: ":" + env("PORT", "3000"), Handler: logRequests(p.Handler()), ReadHeaderTimeout: 10 * time.Second}
-		go func() {
-			<-ctx.Done()
-			sctx, c := context.WithTimeout(context.Background(), 5*time.Second)
-			defer c()
-			srv.Shutdown(sctx)
-		}()
-		slog.Info("listening", "addr", srv.Addr, "public_url", p.Auth.PublicURL)
-		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+	// Checked before connecting, so a refused start leaves the database unmigrated.
+	if err := checkMail(publicURL(), os.Getenv("SMTP_URL")); err != nil {
+		return err
+	}
+	if smtpURL := os.Getenv("SMTP_URL"); smtpURL != "" {
+		if _, err := auth.ParseSMTPURL(smtpURL); err != nil {
 			return err
 		}
-		return nil
+	}
+	return withDB(ctx, func(p *api.Server) error {
+		srv := &http.Server{Addr: listenAddr(), Handler: logRequests(p.Handler()), ReadHeaderTimeout: 10 * time.Second}
+		ln, err := net.Listen("tcp", srv.Addr)
+		if err != nil {
+			return err
+		}
+		slog.Info("listening", "addr", srv.Addr, "public_url", p.Auth.PublicURL, "version", version)
+		return serveUntil(ctx, srv, ln)
 	})
+}
+
+// serveUntil serves until ctx is done, and returns only once in-flight requests have finished or run out of time.
+func serveUntil(ctx context.Context, srv *http.Server, ln net.Listener) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel() // ends the goroutine if Serve fails by itself
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-ctx.Done()
+		sctx, c := context.WithTimeout(context.Background(), 10*time.Second)
+		defer c()
+		if err := srv.Shutdown(sctx); err != nil {
+			slog.Warn("shutdown cut requests off", "err", err)
+			srv.Close() // cancels their contexts, so closing the DB pool doesn't wait on them
+		}
+	}()
+	// Serve returns as soon as Shutdown starts, not when it ends.
+	if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	<-done
+	return nil
 }
 
 func logRequests(h http.Handler) http.Handler {
