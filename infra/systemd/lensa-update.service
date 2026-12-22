@@ -1,0 +1,20 @@
+[Unit]
+Description=Lensa: install a new server binary from the GitHub release "server"
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/lensa/lensa.env
+ExecStart=/opt/lensa/bin/lensa-update
+# Above the sum of all steps, migrations (HEALTH_WAIT) included.
+TimeoutStartSec=20min
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+# /etc/nginx/conf.d: the updater switches the live link there. /var/log/nginx and /var/lib/nginx:
+# "nginx -t" opens the log files and the temp paths. /run: the lock file.
+ProtectSystem=strict
+ReadWritePaths=/opt/lensa /var/lib/lensa/state /etc/nginx/conf.d /var/log/nginx /var/lib/nginx /run
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX

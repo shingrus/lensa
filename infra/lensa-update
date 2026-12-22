@@ -1,0 +1,363 @@
+#!/usr/bin/env bash
+# Installs a new lensa binary from the rolling GitHub release "server", blue/green.
+# Runs as root from lensa-update.service (timer, every 2 minutes), which provides the env file.
+# Two instances (lensa@8080 and @8081) take turns. The live port is ALWAYS read from the link
+# LIVE_LINK (/etc/nginx/conf.d/lensa-live.conf -> upstream-<port>.conf); there is no other record.
+# A new build starts on the idle port, is checked (-version with a time limit, then /health with that
+# version), and only then is the link switched and nginx reloaded (graceful). After DRAIN seconds the
+# old instance is stopped. The live instance is never touched by a bad build.
+# Every run first starts the live instance if it is enabled but not active.
+# DOMAIN or SMTP_URL empty: the server would refuse to start, so nothing is installed or condemned.
+# Checksum missing or invalid, download failed, or binary not matching its checksum:
+# an upload is probably in progress, so try again later (no ping, exit 0).
+# A build that fails its check is removed and remembered in state/bad.sha256; it is never tried again.
+# Postgres not ready, or a failed "nginx -t" or reload, is not the build's fault: not marked bad.
+# Pings: HC_PING_URL on success, HC_PING_URL/fail on failure (the URL is never printed).
+#
+# Overrides for tests only (a real run needs none): BASE_URL, INSTALL_DIR, STATE_DIR, LOCK_FILE,
+# SYSTEMCTL, SERVICE_RUNNER (command prefix that runs the new binary unprivileged), HEALTH_WAIT,
+# NGINX, PG_ISREADY, LIVE_LINK, UPSTREAM_DIR, HEALTH_HOST, DRAIN, TIMEOUT.
+set -euo pipefail
+
+GITHUB_REPO="${GITHUB_REPO:-shingrus/lensa}"
+BASE_URL="${BASE_URL:-https://github.com/$GITHUB_REPO/releases/download/server}"
+ASSET=lensa-linux-amd64
+INSTALL_DIR="${INSTALL_DIR:-/opt/lensa}"
+STATE_DIR="${STATE_DIR:-/var/lib/lensa/state}"
+LOCK_FILE="${LOCK_FILE:-/run/lensa-update.lock}"
+LIVE_LINK="${LIVE_LINK:-/etc/nginx/conf.d/lensa-live.conf}"
+UPSTREAM_DIR="${UPSTREAM_DIR:-/etc/nginx/lensa}"
+HEALTH_HOST="${HEALTH_HOST:-127.0.0.1}"
+SYSTEMCTL="${SYSTEMCTL:-systemctl}"
+NGINX="${NGINX:-nginx}"
+PG_ISREADY="${PG_ISREADY:-pg_isready -q -h /var/run/postgresql -d lensa -U lensa}"
+TIMEOUT="${TIMEOUT:-timeout}"
+SERVICE_RUNNER="${SERVICE_RUNNER-setpriv --reuid=lensa --regid=lensa --clear-groups}"
+RELEASES="$INSTALL_DIR/releases"
+# Long: the server runs migrations before it listens, and they can re-rank every place.
+HEALTH_WAIT="${HEALTH_WAIT:-300}"
+DRAIN="${DRAIN:-10}"
+
+log() {
+    printf '%s %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$*"
+}
+
+# ping_hc [/fail]: a ping failure only logs, and never shows the URL.
+ping_hc() {
+    [[ -n "${HC_PING_URL:-}" ]] || return 0
+    local url="${HC_PING_URL}${1:-}"
+    url="${url//\\/\\\\}"
+    url="${url//\"/\\\"}"
+    # On stdin: arguments are visible to every user in the process list.
+    printf 'url = "%s"\n' "$url" |
+        curl -fsS -m 10 --retry 3 --retry-max-time 20 -o /dev/null -K - >/dev/null 2>&1 ||
+        log "warning: health ping failed"
+    return 0
+}
+
+sha256_of() {
+    sha256sum "$1" | cut -d' ' -f1
+}
+
+# set_link TARGET LINK: atomic (temporary link, then rename over it).
+set_link() {
+    ln -sfn "$1" "$2.tmp"
+    mv -Tf "$2.tmp" "$2"
+}
+
+unit() { printf 'lensa@%s' "$1"; }
+
+# drop_idle: stop the idle instance and keep it from starting at boot. Best effort.
+drop_idle() {
+    "$SYSTEMCTL" stop "$(unit "$idle")" || true
+    "$SYSTEMCTL" disable "$(unit "$idle")" >/dev/null 2>&1 || true
+}
+
+# When the database server last started: a restart during a health check shows up here.
+postgres_started() {
+    "$SYSTEMCTL" show -p ActiveEnterTimestampMonotonic --value postgresql@16-main.service 2>/dev/null || true
+}
+
+postgres_ready() {
+    # shellcheck disable=SC2086
+    $PG_ISREADY >/dev/null 2>&1
+}
+
+handled=0
+tmp_sum=""
+# phase: "" before the idle instance is restarted, started (idle instance restarted), switched (link
+# may point to the idle port), committed (nginx serves it). Used only to undo a half-done switch after an
+# unexpected failure.
+phase=""
+# shellcheck disable=SC2317,SC2329 # called by the EXIT trap
+on_exit() {
+    local rc=$?
+    [[ -z "$tmp_sum" ]] || rm -f "$tmp_sum"
+    if ((rc != 0 && handled == 0)); then
+        log "error: unexpected failure (exit $rc)"
+        # Every step is best effort: the trap must not fail. The build is not marked bad here.
+        if [[ "$phase" == started || "$phase" == switched ]]; then
+            if [[ "$phase" == switched ]]; then
+                set_link "$UPSTREAM_DIR/upstream-$live.conf" "$LIVE_LINK" || true
+                if "$SYSTEMCTL" is-active --quiet nginx; then "$SYSTEMCTL" reload nginx || true; fi
+            fi
+            drop_idle
+            if [[ -n "$old_idle" ]]; then
+                set_link "$old_idle" "$idle_slot" || true
+            else
+                rm -f "$idle_slot" || true
+            fi
+            rm -f "$LIVE_LINK.tmp" "$idle_slot.tmp" 2>/dev/null || true
+        fi
+        ping_hc /fail
+    fi
+}
+trap on_exit EXIT
+# A stop or the unit's timeout must run the undo above too.
+trap 'exit 143' TERM INT HUP
+
+# give_up MESSAGE: a failure that is not the build's fault.
+give_up() {
+    log "error: $1"
+    ping_hc /fail
+    handled=1
+    exit 1
+}
+
+hex=""
+# fail_build: remember the bad build, alert, stop.
+fail_build() {
+    printf '%s\n' "$hex" >"$STATE_DIR/bad.sha256.tmp"
+    mv -f "$STATE_DIR/bad.sha256.tmp" "$STATE_DIR/bad.sha256"
+    ping_hc /fail
+    handled=1
+    exit 1
+}
+
+record_installed() {
+    printf '%s\n' "$hex" >"$STATE_DIR/installed.sha256.tmp"
+    mv -f "$STATE_DIR/installed.sha256.tmp" "$STATE_DIR/installed.sha256"
+    rm -f "$STATE_DIR/bad.sha256"
+}
+
+# healthy PORT VERSION: /health reports ok and VERSION within HEALTH_WAIT seconds.
+# A crashing build is given up at its third restart.
+healthy() {
+    local end=$((SECONDS + HEALTH_WAIT)) body restarts
+    while ((SECONDS < end)); do
+        body="$(curl -fsS -m 2 "http://$HEALTH_HOST:$1/health" 2>/dev/null || true)"
+        if [[ -n "$body" ]] && jq -e --arg v "$2" '.ok == true and .version == $v' >/dev/null 2>&1 <<<"$body"; then
+            return 0
+        fi
+        restarts="$("$SYSTEMCTL" show -p NRestarts --value "$(unit "$1")" 2>/dev/null || true)"
+        if [[ "$restarts" =~ ^[0-9]+$ ]] && ((restarts >= 3)); then
+            return 1
+        fi
+        sleep 1
+    done
+    return 1
+}
+
+mkdir -p "$RELEASES" "$STATE_DIR"
+# 0600: whoever can open the file can hold the lock and stop all updates.
+(umask 077 && : >>"$LOCK_FILE")
+chmod 0600 "$LOCK_FILE"
+exec 9>"$LOCK_FILE"
+if ! flock -n 9; then
+    log "another update is running"
+    handled=1
+    exit 0
+fi
+
+if [[ -z "${DOMAIN:-}" || -z "${SMTP_URL:-}" ]]; then
+    log "DOMAIN or SMTP_URL is empty in /etc/lensa/lensa.env: nothing to do until both are set"
+    handled=1
+    exit 0
+fi
+
+# The live port comes only from the link.
+live_target="$(readlink "$LIVE_LINK" 2>/dev/null || true)"
+live=""
+if [[ "${live_target##*/}" =~ ^upstream-(8080|8081)\.conf$ ]]; then
+    live="${BASH_REMATCH[1]}"
+fi
+[[ -n "$live" ]] || give_up "$LIVE_LINK is missing or does not point to upstream-8080.conf or upstream-8081.conf: run infra/init-lensa.sh"
+if [[ "$live" == 8080 ]]; then idle=8081; else idle=8080; fi
+live_slot="$INSTALL_DIR/slot-$live"
+idle_slot="$INSTALL_DIR/slot-$idle"
+
+# Start the live instance again, but only when it is enabled (the operator stops the site on purpose
+# with "systemctl disable --now"). No slot link yet: first install, nothing to start.
+if [[ -e "$live_slot/lensa" ]] && "$SYSTEMCTL" is-enabled --quiet "$(unit "$live")" &&
+    ! "$SYSTEMCTL" is-active --quiet "$(unit "$live")"; then
+    log "live instance $(unit "$live") is enabled but not active, starting it"
+    "$SYSTEMCTL" start "$(unit "$live")" || give_up "systemctl start $(unit "$live") failed"
+fi
+
+tmp_sum="$(mktemp)"
+if curl -fsSL -m 30 -o "$tmp_sum" "$BASE_URL/$ASSET.sha256" 2>/dev/null; then
+    read -r hex _ <"$tmp_sum" || true
+fi
+if [[ ! "$hex" =~ ^[0-9a-f]{64}$ ]]; then
+    hex=""
+    log "no release yet or upload in progress (no valid checksum), trying later"
+    handled=1
+    exit 0
+fi
+
+installed=""
+if [[ -f "$STATE_DIR/installed.sha256" ]]; then read -r installed <"$STATE_DIR/installed.sha256" || true; fi
+if [[ "$hex" == "$installed" ]]; then
+    ping_hc
+    handled=1
+    exit 0
+fi
+bad=""
+if [[ -f "$STATE_DIR/bad.sha256" ]]; then read -r bad <"$STATE_DIR/bad.sha256" || true; fi
+if [[ "$hex" == "$bad" ]]; then
+    log "release ${hex:0:12} failed its check before, not trying it again"
+    ping_hc /fail
+    handled=1
+    exit 0
+fi
+
+# Without Postgres every build looks broken.
+postgres_ready || give_up "Postgres is not ready, not trying release ${hex:0:12} now"
+
+# Leftovers of a run that was killed.
+rm -rf "${RELEASES:?}"/*.tmp
+work="$RELEASES/$hex.tmp"
+mkdir -p "$work"
+chmod 0755 "$work"
+if ! curl -fsSL -m 120 --retry 3 --retry-max-time 120 -o "$work/lensa" "$BASE_URL/$ASSET" 2>/dev/null; then
+    rm -rf "$work"
+    log "binary download failed (upload in progress?), trying later"
+    handled=1
+    exit 0
+fi
+got="$(sha256_of "$work/lensa")"
+if [[ "$got" != "$hex" ]]; then
+    rm -rf "$work"
+    log "binary does not match the checksum (upload in progress?), trying later"
+    handled=1
+    exit 0
+fi
+chmod 0755 "$work/lensa"
+
+# The expected version is what the new binary says about itself; the server must report the same.
+# Not yet trusted: unprivileged, without our environment (SMTP_URL), and with a time limit in case
+# it ignores the flag and starts a server.
+# shellcheck disable=SC2086
+if ! expected="$($TIMEOUT -k 5 10 $SERVICE_RUNNER env -i PATH=/usr/bin:/bin "$work/lensa" -version 2>/dev/null 9>&-)" || [[ -z "$expected" ]]; then
+    rm -rf "$work"
+    log "error: the new binary ${hex:0:12} cannot print its version (or took more than 10 s)"
+    fail_build
+fi
+
+dir="$RELEASES/$hex"
+if [[ "$(readlink "$live_slot" 2>/dev/null || true)" == "releases/$hex" ]]; then
+    # Already live, but not recorded: a run was killed after the link switch (or the state was lost).
+    # Finish what it may not have done.
+    rm -rf "$work"
+    "$SYSTEMCTL" start "$(unit "$live")" || give_up "systemctl start $(unit "$live") failed"
+    healthy "$live" "$expected" || give_up "$(unit "$live") is not healthy; the other instance was left alone"
+    "$NGINX" -t >/dev/null 2>&1 || give_up "nginx -t failed"
+    if "$SYSTEMCTL" is-active --quiet nginx; then
+        "$SYSTEMCTL" reload nginx || give_up "nginx reload failed"
+    fi
+    "$SYSTEMCTL" enable "$(unit "$live")" >/dev/null 2>&1 || log "warning: could not enable $(unit "$live")"
+    "$SYSTEMCTL" disable "$(unit "$idle")" >/dev/null 2>&1 || log "warning: could not disable $(unit "$idle")"
+    sleep "$DRAIN"
+    "$SYSTEMCTL" stop "$(unit "$idle")" || log "warning: could not stop $(unit "$idle")"
+    record_installed
+    ping_hc
+    log "release ${hex:0:12} is already live on $live"
+    handled=1
+    exit 0
+fi
+old_idle="$(readlink "$idle_slot" 2>/dev/null || true)"
+rm -rf "$dir"
+mv "$work" "$dir"
+
+# restore_idle: drop the idle instance and put its slot back.
+restore_idle() {
+    drop_idle
+    if [[ -n "$old_idle" ]]; then
+        set_link "$old_idle" "$idle_slot"
+    else
+        rm -f "$idle_slot"
+    fi
+    [[ "$old_idle" == "releases/$hex" ]] || rm -rf "${dir:?}"
+}
+
+log "starting ${hex:0:12} (version $expected) on idle port $idle; live is $live"
+set_link "releases/$hex" "$idle_slot"
+phase=started
+pg_before="$(postgres_started)"
+# Clears the restart counter that healthy() reads.
+"$SYSTEMCTL" reset-failed "$(unit "$idle")" >/dev/null 2>&1 || true
+restart_ok=1
+"$SYSTEMCTL" restart "$(unit "$idle")" || restart_ok=0
+if ((restart_ok)) && healthy "$idle" "$expected"; then
+    :
+else
+    if ((restart_ok)); then
+        log "error: $(unit "$idle") did not report version $expected (waited up to ${HEALTH_WAIT}s): journalctl -u $(unit "$idle")"
+    else
+        log "error: systemctl restart $(unit "$idle") failed"
+    fi
+    restore_idle
+    log "the live instance $(unit "$live") was not touched"
+    if ! postgres_ready || [[ "$(postgres_started)" != "$pg_before" ]]; then
+        give_up "Postgres stopped or restarted, the build is not marked bad"
+    fi
+    fail_build
+fi
+
+# nginx_fail MESSAGE: put the link back, stop the idle instance; the build is not marked bad.
+nginx_fail() {
+    log "error: $1; restoring the link to upstream-$live.conf"
+    set_link "$UPSTREAM_DIR/upstream-$live.conf" "$LIVE_LINK"
+    if "$SYSTEMCTL" is-active --quiet nginx; then "$SYSTEMCTL" reload nginx || true; fi
+    drop_idle
+    ping_hc /fail
+    handled=1
+    exit 1
+}
+
+# Enabled before the link names it, so that after a power cut the linked instance starts at boot.
+if ! "$SYSTEMCTL" enable "$(unit "$idle")" >/dev/null 2>&1; then
+    restore_idle
+    give_up "could not enable $(unit "$idle")"
+fi
+# Before the link changes: a signal right after it must undo it.
+phase=switched
+set_link "$UPSTREAM_DIR/upstream-$idle.conf" "$LIVE_LINK"
+"$NGINX" -t >/dev/null 2>&1 || nginx_fail "nginx -t failed"
+# Not active: just keep the link.
+if "$SYSTEMCTL" is-active --quiet nginx; then
+    "$SYSTEMCTL" reload nginx || nginx_fail "nginx reload failed"
+fi
+# No way back from here: the old instance is about to be disabled and stopped, so an undo could point
+# nginx at nothing. If this run dies, the next one finishes through "already live" above.
+phase=committed
+"$SYSTEMCTL" disable "$(unit "$live")" >/dev/null 2>&1 || log "warning: could not disable $(unit "$live")"
+sleep "$DRAIN"
+"$SYSTEMCTL" stop "$(unit "$live")" || log "warning: could not stop $(unit "$live")"
+
+record_installed
+
+# Keep the directories both slot links point to and the 3 newest.
+keep=" $(readlink "$INSTALL_DIR/slot-8080" 2>/dev/null || true) $(readlink "$INSTALL_DIR/slot-8081" 2>/dev/null || true) "
+keep="${keep//releases\//}"
+n=0
+while IFS= read -r d; do
+    n=$((n + 1))
+    ((n <= 3)) && continue
+    [[ "$keep" == *" $d "* ]] && continue
+    rm -rf "${RELEASES:?}/${d:?}"
+done < <(ls -1t "$RELEASES")
+ping_hc
+log "live: $idle (version $expected)"
+handled=1
+exit 0

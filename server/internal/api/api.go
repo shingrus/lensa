@@ -3,8 +3,10 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"math"
@@ -25,6 +27,7 @@ type Server struct {
 	AppleAppID  string // <TEAM_ID>.<bundle id>
 	POIsPerTile int    // how many places show per zoom-16 map tile
 	Static      fs.FS
+	Version     string // reported by /health, so a deploy can check which build answers
 }
 
 type POI struct {
@@ -39,7 +42,9 @@ type POI struct {
 
 func (s *Server) Handler() http.Handler {
 	m := http.NewServeMux()
-	m.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]bool{"ok": true}) })
+	m.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"ok": true, "version": s.Version})
+	})
 	m.HandleFunc("GET /.well-known/apple-app-site-association", s.aasa)
 
 	m.HandleFunc("POST /api/auth/magic-link", s.magicLink)
@@ -53,9 +58,35 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/pois/import", s.requireUser(s.importPOIs))
 
 	if s.Static != nil {
-		m.Handle("GET /", http.FileServerFS(s.Static))
+		m.Handle("GET /", staticFiles(s.Static))
 	}
 	return m
+}
+
+// staticFiles serves the map page. Embedded files have no modification time, so a content hash is the
+// only validator: browsers revalidate every load, see a deploy at once and get 304 for unchanged files.
+func staticFiles(files fs.FS) http.Handler {
+	etags := map[string]string{} // by URL path
+	entries, _ := fs.ReadDir(files, ".")
+	for _, e := range entries {
+		b, err := fs.ReadFile(files, e.Name())
+		if err != nil {
+			continue
+		}
+		p := "/" + e.Name()
+		if p == "/index.html" {
+			p = "/"
+		}
+		etags[p] = fmt.Sprintf(`"%x"`, sha256.Sum256(b))
+	}
+	next := http.FileServerFS(files)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if tag, ok := etags[r.URL.Path]; ok {
+			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Set("ETag", tag)
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

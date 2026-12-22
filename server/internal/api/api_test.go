@@ -247,3 +247,56 @@ func TestMagicLinkApp(t *testing.T) {
 		t.Fatal("import needs auth, got", code)
 	}
 }
+
+// A failure in a later chunk must not leave the earlier ones behind, or the seed is never retried.
+func TestUpsertRollsBack(t *testing.T) {
+	_, pool := setupDB(t)
+	base := time.Now().UnixNano()
+	var pois []osm.POI
+	for i := range 501 {
+		pois = append(pois, osm.POI{OSMType: "rollback", OSMID: base + int64(i), Kind: "amenity=cafe", Category: "food", Tags: map[string]string{}, Lat: 20, Lon: 20})
+	}
+	pois[500].Kind = "\x00" // Postgres can't store a NUL, so the second chunk fails
+	if _, err := osm.Upsert(context.Background(), pool, pois); err == nil || !strings.Contains(err.Error(), "Unicode") {
+		t.Fatal("want the second chunk's error, got", err)
+	}
+	var n int
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM pois WHERE osm_type = 'rollback' AND osm_id >= $1`, base).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("%d rows left after a failed upsert", n)
+	}
+}
+
+// Imports running at once must still give every place in a tile its own rank.
+func TestConcurrentUpsert(t *testing.T) {
+	_, pool := setupDB(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `DELETE FROM pois WHERE osm_type = 'concurrent'`); err != nil {
+		t.Fatal(err)
+	}
+	errs := make(chan error)
+	for w := range 8 {
+		go func() {
+			var pois []osm.POI
+			for i := range 20 {
+				pois = append(pois, osm.POI{OSMType: "concurrent", OSMID: int64(w*100 + i), Kind: "amenity=cafe", Category: "food", Tags: map[string]string{}, Lat: 30.001, Lon: 30.001})
+			}
+			_, err := osm.Upsert(ctx, pool, pois)
+			errs <- err
+		}()
+	}
+	for range 8 {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+	var places, ranks int
+	if err := pool.QueryRow(ctx, `SELECT count(*), count(DISTINCT tile_rank) FROM pois WHERE osm_type = 'concurrent'`).Scan(&places, &ranks); err != nil {
+		t.Fatal(err)
+	}
+	if places != 160 || ranks != 160 {
+		t.Fatalf("%d places share %d ranks", places, ranks)
+	}
+}
