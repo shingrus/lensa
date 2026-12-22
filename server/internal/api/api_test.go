@@ -160,6 +160,22 @@ func TestPlacesPerTile(t *testing.T) {
 	if near := load("/api/pois/nearby?lat=10.001&lon=10.001&radius=500"); !maps.Equal(first, near) {
 		t.Fatalf("nearby shows %v, map shows %v", near, first)
 	}
+
+	// Whichever place the shuffle left out gets a spot once it is famous.
+	name := "Famous"
+	var hidden int64
+	if err := pool.QueryRow(context.Background(), `SELECT osm_id FROM pois WHERE osm_id >= 900000 ORDER BY tile_rank DESC LIMIT 1`).Scan(&hidden); err != nil {
+		t.Fatal(err)
+	}
+	famous := osm.POI{OSMType: "node", OSMID: hidden, Name: &name, Kind: "tourism=museum", Category: "culture", Tags: map[string]string{"wikipedia": "en:Famous"}, Lat: 10.001, Lon: 10.001}
+	if _, err := osm.Upsert(context.Background(), pool, []osm.POI{famous}); err != nil {
+		t.Fatal(err)
+	}
+	var r struct{ POIs []api.POI }
+	getJSON(t, http.DefaultClient, get(ts.URL+"/api/pois?bbox=10,10,10.01,10.01"), &r)
+	if len(r.POIs) != 5 || r.POIs[0].Name == nil || *r.POIs[0].Name != name {
+		t.Fatalf("famous place should come first: %+v", r.POIs)
+	}
 }
 
 func TestAASA(t *testing.T) {
