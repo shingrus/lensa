@@ -12,24 +12,6 @@ import (
 
 var csvHeader = []string{"osm_type", "osm_id", "name", "kind", "category", "lat", "lon", "tags"}
 
-// Dedupe keeps the first POI per (osm_type, osm_id). A park crossing a tile border is returned by both tiles.
-func Dedupe(pois []POI) []POI {
-	type key struct {
-		t  string
-		id int64
-	}
-	seen := make(map[key]bool, len(pois))
-	out := make([]POI, 0, len(pois))
-	for _, p := range pois {
-		k := key{p.OSMType, p.OSMID}
-		if !seen[k] {
-			seen[k] = true
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
 // SaveCSV writes a snapshot of POIs. It replaces path only once the whole file is written.
 func SaveCSV(path string, pois []POI) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

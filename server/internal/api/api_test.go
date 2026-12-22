@@ -56,7 +56,7 @@ func setup(t *testing.T) *httptest.Server {
 	if err := db.Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := os.ReadFile("../../fixtures/sample-overpass.json")
+	raw, _ := os.ReadFile("../../testdata/sample-overpass.json")
 	var data struct{ Elements []osm.Element }
 	if err := json.Unmarshal(raw, &data); err != nil {
 		t.Fatal(err)

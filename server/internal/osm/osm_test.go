@@ -1,6 +1,8 @@
 package osm
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -17,9 +19,6 @@ func TestCategorizeAndQuery(t *testing.T) {
 	if q := Query(London); !strings.Contains(q, "out center tags") || !strings.Contains(q, "51.280000,-0.510000,51.700000,0.340000") {
 		t.Fatal(q)
 	}
-	if n := len(London.Tiles(0.1)); n != 45 {
-		t.Fatalf("london tiles = %d", n)
-	}
 }
 
 func TestCSVRoundTrip(t *testing.T) {
@@ -29,11 +28,35 @@ func TestCSVRoundTrip(t *testing.T) {
 		{OSMType: "way", OSMID: 1, Kind: "tourism=artwork", Category: "culture", Lat: 51.5, Lon: 0, Tags: map[string]string{"tourism": "artwork"}},
 	}
 	path := filepath.Join(t.TempDir(), "data", "london.csv")
-	if err := SaveCSV(path, Dedupe(append(in, in[0]))); err != nil {
+	if err := SaveCSV(path, in); err != nil {
 		t.Fatal(err)
 	}
 	out, err := LoadCSV(path)
 	if err != nil || !reflect.DeepEqual(in, out) {
 		t.Fatalf("round trip: err=%v\n in %+v\nout %+v", err, in, out)
+	}
+}
+
+func TestCentralLondonSnapshot(t *testing.T) {
+	pois, err := LoadCSV("../../testdata/central-london.csv")
+	if errors.Is(err, os.ErrNotExist) {
+		t.Skip("not built yet: run `lensa seed -central`")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for _, p := range pois {
+		if !CentralLondon.Contains(p.Lat, p.Lon) {
+			t.Fatalf("outside central London: %+v", p)
+		}
+		if p.Name != nil {
+			names[*p.Name] = true
+		}
+	}
+	for _, want := range []string{"British Museum", "Hyde Park"} { // a way and a large park
+		if !names[want] {
+			t.Errorf("%s missing from %d places", want, len(pois))
+		}
 	}
 }

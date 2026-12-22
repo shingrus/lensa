@@ -34,7 +34,7 @@ var keyOrder = []string{"tourism", "historic", "amenity", "leisure", "man_made",
 
 type BBox struct{ West, South, East, North float64 }
 
-// London is Greater London, split into tiles by Tiles() so each Overpass request stays small.
+// London is Greater London.
 var London = BBox{West: -0.51, South: 51.28, East: 0.34, North: 51.70}
 
 func (b BBox) Area() float64 { return (b.East - b.West) * (b.North - b.South) }
@@ -44,16 +44,6 @@ func Around(lat, lon, radius float64) BBox {
 	dLat := radius / 111320
 	dLon := radius / (111320 * math.Cos(lat*math.Pi/180))
 	return BBox{West: lon - dLon, South: lat - dLat, East: lon + dLon, North: lat + dLat}
-}
-
-func (b BBox) Tiles(step float64) []BBox {
-	var out []BBox
-	for s := b.South; s < b.North-1e-9; s += step {
-		for w := b.West; w < b.East-1e-9; w += step {
-			out = append(out, BBox{West: w, South: s, East: math.Min(w+step, b.East), North: math.Min(s+step, b.North)})
-		}
-	}
-	return out
 }
 
 type Element struct {

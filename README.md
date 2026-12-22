@@ -10,7 +10,7 @@ magic-link auth, and a MapLibre page that shows a stylized map and the POIs arou
 - **Go 1.24** server (`server/`), one binary with subcommands `serve`, `migrate`, `seed`. Standard library HTTP router,
   `pgx` for Postgres. The map page and SQL migrations are embedded, so the binary is all you deploy.
 - **Postgres 16 + PostGIS** (`docker-compose.yml`). POIs live in `pois` with a `geography(Point)` GiST index.
-- **OpenStreetMap via Overpass** for POI seeding, scoped to Greater London by default.
+- **OpenStreetMap** for POIs, read from Geofabrik's Greater London download and kept in local CSV files.
 - **MapLibre GL JS** on the web, with our own cartoon-style map (`server/web/style.json`) drawn on
   **OpenFreeMap** vector tiles (free, no API key, OpenMapTiles schema). Because the style is ours, the
   look (colours, 3D buildings, which labels show) is fully editable, and the same style JSON works in MapLibre Native on iOS.
@@ -21,15 +21,20 @@ magic-link auth, and a MapLibre page that shows a stylized map and the POIs arou
 docker compose up -d            # Postgres + PostGIS on :5432
 cd server
 cp .env.example .env
-go run ./cmd/lensa seed -london # London POIs: first run downloads them (a few minutes), later runs take seconds
+go run ./cmd/lensa seed -central # central London from a CSV in the repo, takes seconds
 go run ./cmd/lensa serve        # http://localhost:3000
 ```
 
-The first London seed saves a snapshot to `server/data/london.csv` (git-ignored). After that `seed -london` loads
-from the file and needs no network. If the public Overpass server is busy and the download stops, run it again to resume. `seed -london -refresh` downloads the latest OpenStreetMap data again.
+Which places to load:
 
-Quicker seed for one spot: `go run ./cmd/lensa seed -lat 51.5074 -lon -0.1278 -radius 2000`.
-Offline/test data: `go run ./cmd/lensa seed -file fixtures/sample-overpass.json`.
+| Command (`go run ./cmd/lensa ...`) | Data |
+| --- | --- |
+| `seed -central` | Central London from `server/testdata/central-london.csv`, committed to the repo. No network |
+| `seed -london` | All of Greater London from `server/data/london.csv` (git-ignored). The first run downloads the ~125 MB Geofabrik file and builds the CSV |
+| `seed -london -refresh` | Downloads the latest Geofabrik file and rebuilds the CSV |
+| `seed -lat 51.4 -lon -0.1 -radius 2000` | One spot anywhere, through the public Overpass server (often busy) |
+
+POI data © OpenStreetMap contributors, available under the [ODbL](https://www.openstreetmap.org/copyright).
 
 Without `SMTP_URL` the sign-in link is printed in the server log and shown on the page (dev mode).
 

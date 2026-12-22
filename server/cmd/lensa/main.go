@@ -2,10 +2,11 @@
 //
 //	lensa serve                         run the API and map page (default)
 //	lensa migrate                       apply DB migrations
-//	lensa seed -london                  load Greater London POIs (downloads once, then uses data/london.csv)
-//	lensa seed -london -refresh         download London again and rewrite data/london.csv
+//	lensa seed -central                 load central London from testdata/central-london.csv (no network)
+//	lensa seed -london                  load Greater London (downloads once, then uses data/london.csv)
+//	lensa seed -london -refresh         download the latest Greater London file and rebuild its CSV
 //	lensa seed -lat 51.5074 -lon -0.1278 -radius 2000
-//	lensa seed -file fixtures/sample-overpass.json
+//	lensa seed -file testdata/sample-overpass.json
 package main
 
 import (
@@ -19,7 +20,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -133,125 +133,73 @@ func logRequests(h http.Handler) http.Handler {
 
 func seed(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("seed", flag.ExitOnError)
-	london := fs.Bool("london", false, "seed all of Greater London")
-	lat := fs.Float64("lat", 0, "centre latitude")
-	lon := fs.Float64("lon", 0, "centre longitude")
+	london := fs.Bool("london", false, "seed Greater London from data/london.csv")
+	central := fs.Bool("central", false, "seed central London from testdata/central-london.csv")
+	pbf := fs.String("pbf", "data/greater-london.osm.pbf", "OpenStreetMap extract the CSVs are built from; downloaded if missing")
+	refresh := fs.Bool("refresh", false, "with -london or -central: download the extract again and rebuild the CSV")
+	lat := fs.Float64("lat", 0, "centre latitude (queries Overpass)")
+	lon := fs.Float64("lon", 0, "centre longitude (queries Overpass)")
 	radius := fs.Float64("radius", 2000, "radius in metres around -lat/-lon")
-	file := fs.String("file", "", "load a saved Overpass JSON response instead of calling Overpass")
-	csvPath := fs.String("csv", "data/london.csv", "local snapshot used by -london")
-	refresh := fs.Bool("refresh", false, "with -london: download again even if the snapshot exists")
+	file := fs.String("file", "", "load a saved Overpass JSON response")
 	fs.Parse(args)
 
 	return withDB(ctx, func(p *api.Server) error {
-		if *file != "" {
-			raw, err := os.ReadFile(*file)
-			if err != nil {
+		var pois []osm.POI
+		var err error
+		switch {
+		case *central:
+			pois, err = snapshot(ctx, "testdata/central-london.csv", *pbf, osm.CentralLondon, *refresh)
+		case *london:
+			pois, err = snapshot(ctx, "data/london.csv", *pbf, osm.London, *refresh)
+		case *file != "":
+			var raw []byte
+			if raw, err = os.ReadFile(*file); err != nil {
 				return err
 			}
 			var data struct{ Elements []osm.Element }
-			if err := json.Unmarshal(raw, &data); err != nil {
-				return err
-			}
-			n, err := osm.Upsert(ctx, p.DB, osm.Parse(data.Elements))
-			slog.Info("upserted", "pois", n)
+			err = json.Unmarshal(raw, &data)
+			pois = osm.Parse(data.Elements)
+		case *lat != 0 || *lon != 0:
+			var els []osm.Element
+			els, err = p.OSM.Fetch(ctx, osm.Around(*lat, *lon, *radius))
+			pois = osm.Parse(els)
+		default:
+			return errors.New("pass -central, -london, -lat/-lon[/-radius], or -file")
+		}
+		if err != nil {
 			return err
 		}
-		if *london && !*refresh {
-			pois, err := osm.LoadCSV(*csvPath)
-			if err == nil {
-				n, err := osm.Upsert(ctx, p.DB, pois)
-				slog.Info("loaded from snapshot", "file", *csvPath, "pois", n)
-				return err
-			}
-			if !errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("%w (use -refresh to download it again)", err)
-			}
-			slog.Info("no snapshot yet, downloading from OpenStreetMap", "file", *csvPath)
+		n, err := osm.Upsert(ctx, p.DB, pois)
+		if err != nil {
+			return err
 		}
-		var box osm.BBox
-		switch {
-		case *london:
-			box = osm.London
-		case *lat != 0 || *lon != 0:
-			box = osm.Around(*lat, *lon, *radius)
-		default:
-			return errors.New("pass -london, -lat/-lon[/-radius], or -file")
-		}
-		tiles := box.Tiles(0.1)
-		// Finished London tiles are kept on disk, so a run cut short by a busy Overpass resumes where it stopped.
-		partsDir := *csvPath + ".parts"
-		var all []osm.POI
-		for i, t := range tiles {
-			part := filepath.Join(partsDir, fmt.Sprintf("%02d.csv", i+1))
-			var pois []osm.POI
-			cached := false
-			if *london {
-				var err error
-				if pois, err = osm.LoadCSV(part); err == nil {
-					cached = true
-				} else if !errors.Is(err, os.ErrNotExist) {
-					return err
-				}
-			}
-			if !cached {
-				els, err := fetchTile(ctx, p.OSM, t)
-				if err != nil {
-					return fmt.Errorf("tile %d/%d: %w (run the same command again to resume)", i+1, len(tiles), err)
-				}
-				pois = osm.Parse(els)
-				if *london {
-					if err := osm.SaveCSV(part, pois); err != nil {
-						return err
-					}
-				}
-			}
-			if _, err := osm.Upsert(ctx, p.DB, pois); err != nil {
-				return err
-			}
-			all = append(all, pois...)
-			slog.Info("tile done", "tile", fmt.Sprintf("%d/%d", i+1, len(tiles)), "pois", len(pois), "resumed", cached)
-			if !cached {
-				if err := sleep(ctx, time.Second); err != nil { // be polite to the public Overpass server
-					return err
-				}
-			}
-		}
-		all = osm.Dedupe(all)
-		if *london {
-			if err := osm.SaveCSV(*csvPath, all); err != nil {
-				return err
-			}
-			if err := os.RemoveAll(partsDir); err != nil {
-				return err
-			}
-			slog.Info("saved snapshot", "file", *csvPath)
-		}
-		slog.Info("seed done", "pois", len(all))
+		slog.Info("seed done", "pois", n)
 		return nil
 	})
 }
 
-// fetchTile retries with growing pauses, because the public Overpass server is often at capacity.
-func fetchTile(ctx context.Context, c *osm.Client, t osm.BBox) ([]osm.Element, error) {
-	const attempts = 8
-	for i := 1; ; i++ {
-		els, err := c.Fetch(ctx, t)
-		if err == nil || i == attempts || ctx.Err() != nil {
-			return els, err
+// snapshot loads POIs from csvPath. If that file is missing, or refresh is set, it is first built from
+// the OpenStreetMap extract at pbfPath, which is downloaded when needed.
+func snapshot(ctx context.Context, csvPath, pbfPath string, box osm.BBox, refresh bool) ([]osm.POI, error) {
+	if !refresh {
+		pois, err := osm.LoadCSV(csvPath)
+		if !errors.Is(err, os.ErrNotExist) {
+			return pois, err
 		}
-		wait := min(time.Duration(i)*15*time.Second, time.Minute)
-		slog.Warn("tile failed, retrying", "err", err, "wait", wait)
-		if err := sleep(ctx, wait); err != nil {
+	}
+	if _, err := os.Stat(pbfPath); refresh || errors.Is(err, os.ErrNotExist) {
+		slog.Info("downloading OpenStreetMap extract", "url", osm.GreaterLondonURL)
+		if err := osm.Download(ctx, osm.GreaterLondonURL, pbfPath); err != nil {
 			return nil, err
 		}
 	}
-}
-
-func sleep(ctx context.Context, d time.Duration) error {
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(d):
-		return nil
+	pois, err := osm.ExtractPBF(ctx, pbfPath, box)
+	if err != nil {
+		return nil, err
 	}
+	if err := osm.SaveCSV(csvPath, pois); err != nil {
+		return nil, err
+	}
+	slog.Info("saved snapshot", "file", csvPath, "pois", len(pois))
+	return pois, nil
 }
