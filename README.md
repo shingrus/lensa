@@ -1,1 +1,78 @@
-# lensa
+# Lensa
+
+Location-based faction strategy game. Towers and sources are real-world POIs from OpenStreetMap.
+
+This is the first backend + browser prototype: Postgres/PostGIS for POIs, a small Go API with email
+magic-link auth, and a MapLibre page that shows a stylized map and the POIs around you. The iOS app comes later.
+
+## Stack
+
+- **Go 1.24** server (`server/`), one binary with subcommands `serve`, `migrate`, `seed`. Standard library HTTP router,
+  `pgx` for Postgres. The map page and SQL migrations are embedded, so the binary is all you deploy.
+- **Postgres 16 + PostGIS** (`docker-compose.yml`). POIs live in `pois` with a `geography(Point)` GiST index.
+- **OpenStreetMap** for POIs, read from Geofabrik's Greater London download and kept in local CSV files.
+- **MapLibre GL JS** on the web, with our own cartoon-style map (`server/web/style.json`) drawn on
+  **OpenFreeMap** vector tiles (free, no API key, OpenMapTiles schema). Because the style is ours, the
+  look (colours, 3D buildings, which labels show) is fully editable, and the same style JSON works in MapLibre Native on iOS.
+
+## Run it
+
+```sh
+docker compose up -d            # Postgres + PostGIS on :5432
+cd server
+cp .env.example .env
+go run ./cmd/lensa seed -central # central London from a CSV in the repo, takes seconds
+go run ./cmd/lensa serve        # http://localhost:3000
+```
+
+Which places to load:
+
+| Command (`go run ./cmd/lensa ...`) | Data |
+| --- | --- |
+| `seed -central` | Central London from `server/testdata/central-london.csv`, committed to the repo. No network |
+| `seed -london` | All of Greater London from `server/data/london.csv` (git-ignored). The first run downloads the ~125 MB Geofabrik file and builds the CSV |
+| `seed -london -refresh` | Downloads the latest Geofabrik file and rebuilds the CSV |
+| `seed -lat 51.4 -lon -0.1 -radius 2000` | One spot anywhere, through the public Overpass server (often busy) |
+
+POI data © OpenStreetMap contributors, available under the [ODbL](https://www.openstreetmap.org/copyright).
+
+Without `SMTP_URL` the sign-in link is printed in the server log and shown on the page (dev mode).
+
+Tests: `go test ./...` (the API tests create their own `lensa_test` database on the `docker compose` Postgres, so your
+seeded data is untouched; they are skipped if it isn't running).
+
+## API
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/pois/nearby?lat=&lon=&radius=` | Sorted by distance, radius ≤ 5000 m, max 500 |
+| GET | `/api/pois?bbox=w,s,e,n` | Map viewport, max 2000 |
+| POST | `/api/pois/import` | Signed in. `{west,south,east,north}`, small areas only. Pulls OSM POIs for that box |
+| POST | `/api/auth/magic-link` | `{email}`. One link per email per minute, valid 15 min, single use |
+| GET | `/auth/verify?token=` | Web: sets an httpOnly session cookie and redirects to `/` |
+| POST | `/api/auth/verify` | App: `{token}` → `{sessionToken, user}`; send it as `Authorization: Bearer …` |
+| GET | `/api/me` | Current user |
+| POST | `/api/auth/logout` | Ends the session |
+| GET | `/.well-known/apple-app-site-association` | Universal Links for `/auth/verify*` (set `APPLE_APP_ID`) |
+
+For iOS Universal Links, `PUBLIC_URL` must be the real https domain that serves the AASA file, and the app
+needs the `applinks:<domain>` associated-domains entitlement.
+
+## How "what's around me" works
+
+`pois.geom` is a PostGIS `geography(Point)` with a GiST index (an R-tree of bounding boxes). `/api/pois/nearby`
+runs `ST_DWithin(geom, me, radius)`, which uses the index to jump to the handful of rows near you, then orders by
+`geom <-> me` (index-assisted distance). It never scans the table. The client should fetch a ~1 km ring and refetch
+only after the player has moved a few hundred metres, not on every GPS update.
+
+## POI categories
+
+OSM tags are mapped to coarse game categories in `server/internal/osm/osm.go` (`POI_KINDS`):
+landmark, culture, nature, food, civic, sport, transit. Shops and other everyday places are left out on purpose.
+
+## How many places show
+
+Every place is stored, but the API returns only `POIS_PER_TILE` (default 5) per zoom-16 map tile, about 380 m across
+in London. Places linked to Wikipedia or Wikidata come first, those named in the most languages leading. The rest are a
+random pick fixed by OSM id, so all players see the same places every time. Change the number
+and restart the server; no reseed is needed.

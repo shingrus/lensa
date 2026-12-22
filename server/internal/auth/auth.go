@@ -1,0 +1,166 @@
+// Package auth implements email magic-link sign-in.
+// Web clients get an httpOnly cookie; the iOS app gets the same opaque token as a Bearer token.
+package auth
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/smtp"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const (
+	CookieName     = "lensa_session"
+	LinkTTL        = 15 * time.Minute
+	SessionTTL     = 90 * 24 * time.Hour
+	ResendCooldown = time.Minute
+)
+
+var (
+	ErrInvalidEmail = errors.New("invalid_email")
+	ErrTooMany      = errors.New("too_many_requests")
+	emailRE         = regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`)
+)
+
+type User struct {
+	ID    int64  `json:"id"`
+	Email string `json:"email"`
+}
+
+type Service struct {
+	DB        *pgxpool.Pool
+	PublicURL string // base for links, e.g. https://lensa.example
+	SMTPURL   string // smtp://user:pass@host:587; empty = dev mode (link logged and returned)
+	MailFrom  string
+}
+
+func hash(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
+
+func newToken() string {
+	b := make([]byte, 32)
+	rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// RequestLink creates a single-use login token and emails the link.
+// In dev mode (no SMTP) it returns the link instead.
+func (s *Service) RequestLink(ctx context.Context, rawEmail string) (devLink string, err error) {
+	email := strings.ToLower(strings.TrimSpace(rawEmail))
+	if len(email) > 254 || !emailRE.MatchString(email) {
+		return "", ErrInvalidEmail
+	}
+	var recent bool
+	if err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM login_tokens WHERE email = $1 AND created_at > now() - make_interval(secs => $2))`,
+		email, ResendCooldown.Seconds()).Scan(&recent); err != nil {
+		return "", err
+	}
+	if recent {
+		return "", ErrTooMany
+	}
+	token := newToken()
+	if _, err := s.DB.Exec(ctx, `INSERT INTO login_tokens (token_hash, email, expires_at) VALUES ($1, $2, now() + make_interval(secs => $3))`,
+		hash(token), email, LinkTTL.Seconds()); err != nil {
+		return "", err
+	}
+	// This path is also the iOS Universal Link path (see apple-app-site-association).
+	link := strings.TrimRight(s.PublicURL, "/") + "/auth/verify?token=" + token
+	if s.SMTPURL == "" {
+		slog.Info("magic link (no SMTP_URL set, not emailed)", "email", email, "link", link)
+		return link, nil
+	}
+	body := fmt.Sprintf("Tap to sign in to Lensa:\r\n\r\n%s\r\n\r\nThe link works once and expires in %d minutes.\r\n", link, int(LinkTTL.Minutes()))
+	return "", s.send(email, "Your Lensa sign-in link", body)
+}
+
+func (s *Service) send(to, subject, body string) error {
+	u, err := url.Parse(s.SMTPURL)
+	if err != nil {
+		return err
+	}
+	var a smtp.Auth
+	if u.User != nil {
+		pass, _ := u.User.Password()
+		a = smtp.PlainAuth("", u.User.Username(), pass, u.Hostname())
+	}
+	from := s.MailFrom
+	addr := from
+	if i := strings.LastIndex(from, "<"); i >= 0 {
+		addr = strings.Trim(from[i:], "<>")
+	}
+	msg := "From: " + from + "\r\nTo: " + to + "\r\nSubject: " + subject + "\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + body
+	return smtp.SendMail(u.Host, a, addr, []string{to}, []byte(msg))
+}
+
+// Verify consumes a login token and starts a session. Returns ok=false for unknown, used or expired tokens.
+func (s *Service) Verify(ctx context.Context, token string) (sessionToken string, user User, ok bool, err error) {
+	if token == "" {
+		return "", User{}, false, nil
+	}
+	var email string
+	err = s.DB.QueryRow(ctx, `UPDATE login_tokens SET used_at = now()
+		WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() RETURNING email`, hash(token)).Scan(&email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", User{}, false, nil
+	} else if err != nil {
+		return "", User{}, false, err
+	}
+	if err = s.DB.QueryRow(ctx, `INSERT INTO users (email) VALUES ($1)
+		ON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email RETURNING id, email`, email).Scan(&user.ID, &user.Email); err != nil {
+		return "", User{}, false, err
+	}
+	sessionToken = newToken()
+	if _, err = s.DB.Exec(ctx, `INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, now() + make_interval(secs => $3))`,
+		hash(sessionToken), user.ID, SessionTTL.Seconds()); err != nil {
+		return "", User{}, false, err
+	}
+	return sessionToken, user, true, nil
+}
+
+func tokenFrom(r *http.Request) string {
+	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
+		return strings.TrimPrefix(h, "Bearer ")
+	}
+	if c, err := r.Cookie(CookieName); err == nil {
+		return c.Value
+	}
+	return ""
+}
+
+// CurrentUser returns the signed-in user, or nil.
+func (s *Service) CurrentUser(r *http.Request) (*User, error) {
+	t := tokenFrom(r)
+	if t == "" {
+		return nil, nil
+	}
+	var u User
+	err := s.DB.QueryRow(r.Context(), `SELECT u.id, u.email FROM sessions s JOIN users u ON u.id = s.user_id
+		WHERE s.token_hash = $1 AND s.expires_at > now()`, hash(t)).Scan(&u.ID, &u.Email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
+func (s *Service) Logout(r *http.Request) error {
+	if t := tokenFrom(r); t != "" {
+		_, err := s.DB.Exec(r.Context(), `DELETE FROM sessions WHERE token_hash = $1`, hash(t))
+		return err
+	}
+	return nil
+}

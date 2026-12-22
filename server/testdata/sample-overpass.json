@@ -1,0 +1,8 @@
+{ "elements": [
+  { "type": "node", "id": 1, "lat": 51.50806, "lon": -0.12806, "tags": { "name": "Nelson's Column", "historic": "monument" } },
+  { "type": "way", "id": 2, "center": { "lat": 51.50891, "lon": -0.12831 }, "tags": { "name": "The National Gallery", "tourism": "museum" } },
+  { "type": "node", "id": 3, "lat": 51.5081, "lon": -0.1281, "tags": { "name": "Trafalgar Square Fountain", "amenity": "fountain" } },
+  { "type": "node", "id": 4, "lat": 51.5033, "lon": -0.1196, "tags": { "name": "London Eye", "tourism": "attraction" } },
+  { "type": "way", "id": 5, "center": { "lat": 51.5025, "lon": -0.1349 }, "tags": { "name": "St James's Park", "leisure": "park" } },
+  { "type": "node", "id": 6, "lat": 51.509, "lon": -0.127, "tags": { "name": "Some shop", "shop": "clothes" } }
+] }
