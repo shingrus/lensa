@@ -2,7 +2,7 @@
 
 Location-based faction strategy game. Towers and sources are real-world POIs from OpenStreetMap.
 
-This is the first backend + browser prototype: Postgres/PostGIS for POIs, a small Node API with email
+This is the first backend + browser prototype: Postgres/PostGIS for POIs, a small Go API with email
 magic-link auth, and a MapLibre page that shows a stylized map and the POIs around you. The iOS app comes later.
 
 ## Stack
@@ -11,7 +11,7 @@ magic-link auth, and a MapLibre page that shows a stylized map and the POIs arou
   `pgx` for Postgres. The map page and SQL migrations are embedded, so the binary is all you deploy.
 - **Postgres 16 + PostGIS** (`docker-compose.yml`). POIs live in `pois` with a `geography(Point)` GiST index.
 - **OpenStreetMap via Overpass** for POI seeding, scoped to Greater London by default.
-- **MapLibre GL JS** on the web, with our own cartoon-style map (`server/public/style.json`) drawn on
+- **MapLibre GL JS** on the web, with our own cartoon-style map (`server/web/style.json`) drawn on
   **OpenFreeMap** vector tiles (free, no API key, OpenMapTiles schema). Because the style is ours, the
   look (colours, 3D buildings, which labels show) is fully editable, and the same style JSON works in MapLibre Native on iOS.
 
