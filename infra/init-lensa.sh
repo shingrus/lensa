@@ -314,9 +314,12 @@ fi
 smtp_ok=0
 # User and password: only characters a URL allows there, and complete %XX escapes.
 smtp_re="^smtp://(([A-Za-z0-9._~!\$&'()*+,;=:-]|%[0-9A-Fa-f]{2})*@)?([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\]):[0-9]{1,5}/?\$"
-if [[ "$SMTP_URL" =~ $smtp_re ]]; then
+# The server refuses port 465 (implicit TLS). lensa-update has the same test.
+if [[ "$SMTP_URL" =~ :0*465/?$ ]]; then
+    missing+=("SMTP_URL uses port 465 (implicit TLS), which is not supported")
+    todo+=("Change the port of SMTP_URL in $ENV_FILE to the STARTTLS port, usually 587: sudoedit $ENV_FILE")
+elif [[ "$SMTP_URL" =~ $smtp_re ]]; then
     smtp_ok=1
-    [[ ! "$SMTP_URL" =~ :465/?$ ]] || log "warning: SMTP_URL uses port 465 (implicit TLS), which is not supported: use the STARTTLS port, usually 587"
 else
     missing+=("SMTP_URL is empty or not like smtp://user:password@host:587")
     todo+=("Set SMTP_URL in $ENV_FILE (STARTTLS, usually port 587; percent-encode special characters): sudoedit $ENV_FILE")
@@ -434,7 +437,7 @@ if [[ -n "$port" && -x "$OPT_DIR/slot-$port/lensa" ]]; then
     fi
 elif ((domain_ok && smtp_ok)); then
     log "no server binary installed: the GitHub release 'server' does not exist yet or the build failed"
-    todo+=("Publish a build (Actions > Publish server binary > Run workflow on main); the timer installs it within
+    todo+=("Publish a build (Actions > Publish server binary > Run workflow on master); the timer installs it within
        2 minutes. Then rerun this script to load the places. If it did not install: journalctl -u lensa-update")
 fi
 

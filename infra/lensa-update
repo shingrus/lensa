@@ -7,7 +7,8 @@
 # version), and only then is the link switched and nginx reloaded (graceful). After DRAIN seconds the
 # old instance is stopped. The live instance is never touched by a bad build.
 # Every run first starts the live instance if it is enabled but not active.
-# DOMAIN or SMTP_URL empty: the server would refuse to start, so nothing is installed or condemned.
+# DOMAIN or SMTP_URL empty, or SMTP_URL on port 465: the server would refuse to start, so nothing is
+# installed or condemned (no ping, exit 0).
 # Checksum missing or invalid, download failed, or binary not matching its checksum:
 # an upload is probably in progress, so try again later (no ping, exit 0).
 # A build that fails its check is removed and remembered in state/bad.sha256; it is never tried again.
@@ -171,6 +172,11 @@ fi
 
 if [[ -z "${DOMAIN:-}" || -z "${SMTP_URL:-}" ]]; then
     log "DOMAIN or SMTP_URL is empty in /etc/lensa/lensa.env: nothing to do until both are set"
+    handled=1
+    exit 0
+fi
+if [[ "$SMTP_URL" =~ :0*465/?$ ]]; then
+    log "SMTP_URL in /etc/lensa/lensa.env uses port 465, which is not supported: nothing to do until it uses the STARTTLS port, usually 587"
     handled=1
     exit 0
 fi

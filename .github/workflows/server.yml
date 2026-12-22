@@ -10,9 +10,9 @@ on:
     tags: ['server-*']
 
 # GitHub keeps one pending run per group and drops the older one. So refs that never publish get a
-# group of their own, and releases (main and server-* tags) share one, so they publish in order.
+# group of their own, and releases (master and server-* tags) share one, so they publish in order.
 concurrency:
-  group: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/server-')) && 'server-release' || format('server-check-{0}', github.ref) }}
+  group: ${{ (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/server-')) && 'server-release' || format('server-check-{0}', github.ref) }}
   cancel-in-progress: false
 
 jobs:
@@ -24,6 +24,7 @@ jobs:
       contents: read
     outputs:
       publish: ${{ steps.gate.outputs.publish }}
+      commit: ${{ steps.gate.outputs.commit }}
     services:
       postgres:
         image: postgis/postgis:16-3.4
@@ -45,7 +46,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      # Publish only from main, or for a server-* tag whose commit is already on main.
+      # Publish only from master, or for a server-* tag whose commit is already on master.
       # Other refs only test and build.
       - name: Gate
         id: gate
@@ -53,26 +54,28 @@ jobs:
         run: |
           set -euo pipefail
           publish=false
-          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+          if [ "$GITHUB_REF" = "refs/heads/master" ]; then
             publish=true
-            echo "publish: run on main"
+            echo "publish: run on master"
           elif [ "${GITHUB_REF_TYPE:-}" = "tag" ] && [[ "$GITHUB_REF" == refs/tags/server-* ]]; then
             if ! [[ "$GITHUB_REF_NAME" =~ ^server-[A-Za-z0-9._-]+$ ]]; then
               echo "no publish: tag name must match server-[A-Za-z0-9._-]+"
               exit 1
             fi
-            if ! git rev-parse --verify --quiet refs/remotes/origin/main >/dev/null; then
-              echo "no publish: origin/main is not available"
-            elif git merge-base --is-ancestor "$(git rev-parse HEAD)" refs/remotes/origin/main; then
+            if ! git rev-parse --verify --quiet refs/remotes/origin/master >/dev/null; then
+              echo "no publish: origin/master is not available"
+            elif git merge-base --is-ancestor "$(git rev-parse HEAD)" refs/remotes/origin/master; then
               publish=true
-              echo "publish: tag ${GITHUB_REF_NAME} is on a main commit"
+              echo "publish: tag ${GITHUB_REF_NAME} is on a master commit"
             else
-              echo "no publish: tag ${GITHUB_REF_NAME} is not on main"
+              echo "no publish: tag ${GITHUB_REF_NAME} is not on master"
             fi
           else
-            echo "no publish: ${GITHUB_REF} is not main or a server-* tag"
+            echo "no publish: ${GITHUB_REF} is not master or a server-* tag"
           fi
           echo "publish=${publish}" >> "$GITHUB_OUTPUT"
+          # The commit that is built: for an annotated tag GITHUB_SHA can differ from it.
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       # Not go-version-file: go.mod says 1.25.0, which would install exactly that unpatched release.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -152,17 +155,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          COMMIT: ${{ needs.build.outputs.commit }}
         run: |
           set -euo pipefail
           built="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
-            notes="Tag ${GITHUB_REF_NAME}, commit ${GITHUB_SHA}, built ${built} by run ${GITHUB_RUN_ID}."
+            notes="Tag ${GITHUB_REF_NAME}, commit ${COMMIT}, built ${built} by run ${GITHUB_RUN_ID}."
           else
-            notes="Commit ${GITHUB_SHA}, built ${built} by run ${GITHUB_RUN_ID}."
+            notes="Commit ${COMMIT}, built ${built} by run ${GITHUB_RUN_ID}."
           fi
           if ! out="$(gh release view server --json tagName 2>&1)"; then
             if grep -qi 'release not found' <<<"$out"; then
-              gh release create server --title "Server binary" --notes "$notes" --target "$GITHUB_SHA" --latest=false
+              gh release create server --title "Server binary" --notes "$notes" --target "$COMMIT" --latest=false
             else
               echo "$out" >&2
               exit 1

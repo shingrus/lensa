@@ -6,13 +6,16 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/smtp"
+	"net/textproto"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -34,8 +37,13 @@ var (
 	ErrInvalidEmail = errors.New("invalid_email")
 	ErrTooMany      = errors.New("too_many_requests")
 	ErrSMTPURL      = errors.New("SMTP_URL is not a valid smtp://user:password@host:port URL (percent-encode special characters in the user and password)")
+	errSMTPPort465  = fmt.Errorf("%w: port 465 (implicit TLS) is not supported, use the STARTTLS port, usually 587", ErrSMTPURL)
 	emailRE         = regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`)
 )
+
+// sendTimeout bounds one whole mail delivery, dial included. It is below nginx's 60 s proxy timeout,
+// so the client still gets our answer. A variable so that tests can shorten it.
+var sendTimeout = 20 * time.Second
 
 type User struct {
 	ID    int64  `json:"id"`
@@ -96,8 +104,13 @@ func ParseSMTPURL(raw string) (*url.URL, error) {
 		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return nil, ErrSMTPURL
 	}
-	if port, err := strconv.ParseUint(u.Port(), 10, 16); err != nil || port == 0 {
+	port, err := strconv.ParseUint(u.Port(), 10, 16)
+	if err != nil || port == 0 {
 		return nil, ErrSMTPURL
+	}
+	// The client starts in plain text and upgrades with STARTTLS; on 465 the server expects TLS at once.
+	if port == 465 {
+		return nil, errSMTPPort465
 	}
 	return u, nil
 }
@@ -118,7 +131,81 @@ func (s *Service) send(to, subject, body string) error {
 		addr = strings.Trim(from[i:], "<>")
 	}
 	msg := "From: " + from + "\r\nTo: " + to + "\r\nSubject: " + subject + "\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + body
-	return smtp.SendMail(u.Host, a, addr, []string{to}, []byte(msg))
+	return sendMail(u.Host, a, addr, to, []byte(msg))
+}
+
+// sendMail is smtp.SendMail with a time limit: that one has none, so a server that accepts the
+// connection and then says nothing would hang the request for good. It takes no context on purpose:
+// the login token is already stored, so a client that goes away must not stop the mail, or the user
+// gets none and is refused another for ResendCooldown.
+func sendMail(hostPort string, a smtp.Auth, from, to string, msg []byte) error {
+	// A line break in an address would let it add SMTP commands.
+	if strings.ContainsAny(from, "\r\n") || strings.ContainsAny(to, "\r\n") {
+		return errors.New("smtp: a line must not contain CR or LF")
+	}
+	host, _, err := net.SplitHostPort(hostPort)
+	if err != nil {
+		return err
+	}
+	deadline := time.Now().Add(sendTimeout)
+	conn, err := (&net.Dialer{Deadline: deadline}).Dial("tcp", hostPort)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	// One deadline for all reads and writes, TLS included.
+	if err := conn.SetDeadline(deadline); err != nil {
+		return err
+	}
+
+	c, err := smtp.NewClient(conn, host)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	if err := c.Hello("localhost"); err != nil {
+		return err
+	}
+	if ok, _ := c.Extension("STARTTLS"); ok {
+		if err := c.StartTLS(&tls.Config{ServerName: host}); err != nil {
+			return err
+		}
+	}
+	if a != nil {
+		if ok, _ := c.Extension("AUTH"); !ok {
+			return errors.New("smtp: server doesn't support AUTH")
+		}
+		if err := c.Auth(a); err != nil {
+			// Only the code of a server's reply: its text could repeat the credentials, and errors are logged.
+			var reply *textproto.Error
+			if errors.As(err, &reply) {
+				return fmt.Errorf("smtp: AUTH failed with code %d", reply.Code)
+			}
+			// A malformed reply is quoted in the error too.
+			var malformed textproto.ProtocolError
+			if errors.As(err, &malformed) {
+				return errors.New("smtp: AUTH failed with a malformed reply")
+			}
+			return err
+		}
+	}
+	if err := c.Mail(from); err != nil {
+		return err
+	}
+	if err := c.Rcpt(to); err != nil {
+		return err
+	}
+	w, err := c.Data()
+	if err != nil {
+		return err
+	}
+	if _, err := w.Write(msg); err != nil {
+		return err
+	}
+	if err := w.Close(); err != nil {
+		return err
+	}
+	return c.Quit()
 }
 
 // Verify consumes a login token and starts a session. Returns ok=false for unknown, used or expired tokens.

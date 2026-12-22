@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tests infra/lensa-update without root or network: stubbed systemctl, nginx and pg_isready, fake
 # binaries, and a local HTTP server that is both the GitHub release and the ping service.
+# Also covers the settings the server would refuse to start with: nothing is installed or marked then.
 # Needs Linux (flock, mv -T), bash, curl, jq, python3; ports 8080 and 8081 must be free.
 # shellcheck disable=SC2015,SC2016 # "cond && ok || bad" is deliberate
 set -uo pipefail
@@ -390,6 +391,19 @@ for missing in DOMAIN SMTP_URL; do
     check "$missing empty: nothing requested" test ! -s "$T/requests"
     check "$missing empty: not marked" not marked
     check "$missing empty: secrets hidden" secrets_hidden
+done
+
+t "SMTP_URL on port 465"
+for url in smtp://user:SMTPSECRET@mail.example.test:465 smtp://mail.example.test:465/; do
+    fresh
+    publish v1 good
+    SMTP_URL=$url
+    run
+    check "exit 0" test "$rc" = 0
+    check "nothing requested" test ! -s "$T/requests"
+    check "not marked" not marked
+    check "says which port to use" grep -q 587 <<<"$OUT"
+    check "secrets hidden" secrets_hidden
 done
 
 t "ping failure does not show the URL"

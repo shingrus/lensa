@@ -44,7 +44,7 @@ Until the settings and the certificate are complete, the site is off and nginx a
 | --- | --- |
 | `GITHUB_REPO` | Whose release `server` is installed |
 | `DOMAIN` | Host name of the site. The server's `PUBLIC_URL` is `https://DOMAIN` |
-| `SMTP_URL` | `smtp://user:password@host:587`. STARTTLS only: port 465 is not supported. Percent-encode special characters |
+| `SMTP_URL` | `smtp://user:password@host:587`. STARTTLS only: with port 465 the server does not start and the site stays off. Percent-encode special characters |
 | `MAIL_FROM` | Sender, e.g. `Lensa <login@example.com>` |
 | `APPLE_APP_ID` | For iOS Universal Links |
 | `POIS_PER_TILE` | Places shown per map tile |
@@ -54,13 +54,14 @@ After a change, run `init-lensa.sh` again: it restarts the live instance and rec
 
 ## Release
 
-- Push a tag `server-*` (e.g. `server-2026-12-22`) on a commit of `main`, or
-- GitHub > Actions > "Publish server binary" > Run workflow, on `main`.
+- Push a tag `server-*` (e.g. `server-2026-12-22`) on a commit of `master`, or
+- GitHub > Actions > "Publish server binary" > Run workflow, on `master`.
 
 The workflow tests, builds and uploads to the release `server`. The VM installs it within 2 minutes.
 
-**Rollback:** push a new `server-*` tag on an older `main` commit that already has this workflow.
-This does **not** undo database migrations.
+**Rollback:** push a new `server-*` tag on an older `master` commit. The tag runs the workflow file of
+that commit, so the commit must be the one that renamed the branch to `master` or a later one: earlier
+commits look for `main` and do not publish. This does **not** undo database migrations.
 
 **Migrations** run when the new instance starts, while the old one still serves. So every migration
 must work with both the old and the new build (add first, remove in a later release). A migration that
@@ -70,7 +71,7 @@ locks a table for long blocks the live site.
 
 `lensa-update` runs every 2 minutes. It starts a new build on the idle port, waits up to 5 minutes
 for `/health` to report its version, then switches nginx. It does nothing while `DOMAIN` or
-`SMTP_URL` is empty, and it does not judge a build while Postgres is down.
+`SMTP_URL` is empty or `SMTP_URL` uses port 465, and it does not judge a build while Postgres is down.
 
 A build that fails is remembered and not tried again. The live instance keeps running. If the cause
 was a setting or the server, not the build, clear the mark (running `init-lensa.sh` does it too):
