@@ -21,16 +21,20 @@ magic-link auth, and a MapLibre page that shows a stylized map and the POIs arou
 docker compose up -d            # Postgres + PostGIS on :5432
 cd server
 cp .env.example .env
-go run ./cmd/lensa seed -london # pulls London POIs from Overpass (45 tiles, a few minutes)
+go run ./cmd/lensa seed -london # London POIs: first run downloads them (a few minutes), later runs take seconds
 go run ./cmd/lensa serve        # http://localhost:3000
 ```
+
+The first London seed saves a snapshot to `server/data/london.csv` (git-ignored). After that `seed -london` loads
+from the file and needs no network. If the public Overpass server is busy and the download stops, run it again to resume. `seed -london -refresh` downloads the latest OpenStreetMap data again.
 
 Quicker seed for one spot: `go run ./cmd/lensa seed -lat 51.5074 -lon -0.1278 -radius 2000`.
 Offline/test data: `go run ./cmd/lensa seed -file fixtures/sample-overpass.json`.
 
 Without `SMTP_URL` the sign-in link is printed in the server log and shown on the page (dev mode).
 
-Tests: `go test ./...` (the API tests use the database from `docker compose` and are skipped if it isn't running).
+Tests: `go test ./...` (the API tests create their own `lensa_test` database on the `docker compose` Postgres, so your
+seeded data is untouched; they are skipped if it isn't running).
 
 ## API
 

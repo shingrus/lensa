@@ -1,7 +1,7 @@
 package api_test
 
-// Integration tests against a real Postgres+PostGIS at DATABASE_URL
-// (default postgres://lensa:lensa@localhost:5432/lensa). Skipped if it isn't reachable.
+// Integration tests against a real Postgres+PostGIS. They use their own database, lensa_test, created
+// on the server at DATABASE_URL, so they never touch the seeded POIs. Skipped if it isn't reachable.
 
 import (
 	"context"
@@ -29,9 +29,28 @@ func setup(t *testing.T) *httptest.Server {
 	if dsn == "" {
 		dsn = "postgres://lensa:lensa@localhost:5432/lensa"
 	}
-	pool, err := db.Connect(ctx, dsn)
+	admin, err := db.Connect(ctx, dsn)
 	if err != nil {
 		t.Skip("no database:", err)
+	}
+	defer admin.Close()
+	var exists bool
+	if err := admin.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'lensa_test')`).Scan(&exists); err != nil {
+		t.Fatal(err)
+	}
+	if !exists {
+		if _, err := admin.Exec(ctx, `CREATE DATABASE lensa_test`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Path = "/lensa_test"
+	pool, err := db.Connect(ctx, u.String())
+	if err != nil {
+		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
 	if err := db.Migrate(ctx, pool); err != nil {

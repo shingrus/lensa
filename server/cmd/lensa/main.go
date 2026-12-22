@@ -2,7 +2,8 @@
 //
 //	lensa serve                         run the API and map page (default)
 //	lensa migrate                       apply DB migrations
-//	lensa seed -london                  pull Greater London POIs from OpenStreetMap
+//	lensa seed -london                  load Greater London POIs (downloads once, then uses data/london.csv)
+//	lensa seed -london -refresh         download London again and rewrite data/london.csv
 //	lensa seed -lat 51.5074 -lon -0.1278 -radius 2000
 //	lensa seed -file fixtures/sample-overpass.json
 package main
@@ -18,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -136,6 +138,8 @@ func seed(ctx context.Context, args []string) error {
 	lon := fs.Float64("lon", 0, "centre longitude")
 	radius := fs.Float64("radius", 2000, "radius in metres around -lat/-lon")
 	file := fs.String("file", "", "load a saved Overpass JSON response instead of calling Overpass")
+	csvPath := fs.String("csv", "data/london.csv", "local snapshot used by -london")
+	refresh := fs.Bool("refresh", false, "with -london: download again even if the snapshot exists")
 	fs.Parse(args)
 
 	return withDB(ctx, func(p *api.Server) error {
@@ -152,6 +156,18 @@ func seed(ctx context.Context, args []string) error {
 			slog.Info("upserted", "pois", n)
 			return err
 		}
+		if *london && !*refresh {
+			pois, err := osm.LoadCSV(*csvPath)
+			if err == nil {
+				n, err := osm.Upsert(ctx, p.DB, pois)
+				slog.Info("loaded from snapshot", "file", *csvPath, "pois", n)
+				return err
+			}
+			if !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("%w (use -refresh to download it again)", err)
+			}
+			slog.Info("no snapshot yet, downloading from OpenStreetMap", "file", *csvPath)
+		}
 		var box osm.BBox
 		switch {
 		case *london:
@@ -162,25 +178,80 @@ func seed(ctx context.Context, args []string) error {
 			return errors.New("pass -london, -lat/-lon[/-radius], or -file")
 		}
 		tiles := box.Tiles(0.1)
-		total := 0
+		// Finished London tiles are kept on disk, so a run cut short by a busy Overpass resumes where it stopped.
+		partsDir := *csvPath + ".parts"
+		var all []osm.POI
 		for i, t := range tiles {
-			var n int
-			var err error
-			for attempt := 1; attempt <= 4; attempt++ {
-				if n, err = p.OSM.Import(ctx, p.DB, t); err == nil {
-					break
+			part := filepath.Join(partsDir, fmt.Sprintf("%02d.csv", i+1))
+			var pois []osm.POI
+			cached := false
+			if *london {
+				var err error
+				if pois, err = osm.LoadCSV(part); err == nil {
+					cached = true
+				} else if !errors.Is(err, os.ErrNotExist) {
+					return err
 				}
-				slog.Warn("tile failed, retrying", "tile", i+1, "err", err)
-				time.Sleep(time.Duration(5*attempt) * time.Second)
 			}
-			if err != nil {
+			if !cached {
+				els, err := fetchTile(ctx, p.OSM, t)
+				if err != nil {
+					return fmt.Errorf("tile %d/%d: %w (run the same command again to resume)", i+1, len(tiles), err)
+				}
+				pois = osm.Parse(els)
+				if *london {
+					if err := osm.SaveCSV(part, pois); err != nil {
+						return err
+					}
+				}
+			}
+			if _, err := osm.Upsert(ctx, p.DB, pois); err != nil {
 				return err
 			}
-			total += n
-			slog.Info("tile done", "tile", fmt.Sprintf("%d/%d", i+1, len(tiles)), "pois", n, "total", total)
-			time.Sleep(time.Second) // be polite to the public Overpass server
+			all = append(all, pois...)
+			slog.Info("tile done", "tile", fmt.Sprintf("%d/%d", i+1, len(tiles)), "pois", len(pois), "resumed", cached)
+			if !cached {
+				if err := sleep(ctx, time.Second); err != nil { // be polite to the public Overpass server
+					return err
+				}
+			}
 		}
-		slog.Info("seed done", "pois", total)
+		all = osm.Dedupe(all)
+		if *london {
+			if err := osm.SaveCSV(*csvPath, all); err != nil {
+				return err
+			}
+			if err := os.RemoveAll(partsDir); err != nil {
+				return err
+			}
+			slog.Info("saved snapshot", "file", *csvPath)
+		}
+		slog.Info("seed done", "pois", len(all))
 		return nil
 	})
+}
+
+// fetchTile retries with growing pauses, because the public Overpass server is often at capacity.
+func fetchTile(ctx context.Context, c *osm.Client, t osm.BBox) ([]osm.Element, error) {
+	const attempts = 8
+	for i := 1; ; i++ {
+		els, err := c.Fetch(ctx, t)
+		if err == nil || i == attempts || ctx.Err() != nil {
+			return els, err
+		}
+		wait := min(time.Duration(i)*15*time.Second, time.Minute)
+		slog.Warn("tile failed, retrying", "err", err, "wait", wait)
+		if err := sleep(ctx, wait); err != nil {
+			return nil, err
+		}
+	}
+}
+
+func sleep(ctx context.Context, d time.Duration) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(d):
+		return nil
+	}
 }
