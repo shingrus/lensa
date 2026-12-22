@@ -7,14 +7,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/shingrus/lensa/server/internal/api"
 	"github.com/shingrus/lensa/server/internal/auth"
@@ -23,6 +27,11 @@ import (
 )
 
 func setup(t *testing.T) *httptest.Server {
+	ts, _ := setupDB(t)
+	return ts
+}
+
+func setupDB(t *testing.T) (*httptest.Server, *pgxpool.Pool) {
 	t.Helper()
 	ctx := context.Background()
 	dsn := os.Getenv("DATABASE_URL")
@@ -64,11 +73,11 @@ func setup(t *testing.T) *httptest.Server {
 	if _, err := osm.Upsert(ctx, pool, osm.Parse(data.Elements)); err != nil {
 		t.Fatal(err)
 	}
-	s := &api.Server{DB: pool, Auth: &auth.Service{DB: pool}, AppleAppID: "TEAM.com.example.lensa"}
+	s := &api.Server{DB: pool, Auth: &auth.Service{DB: pool}, AppleAppID: "TEAM.com.example.lensa", POIsPerTile: 5}
 	ts := httptest.NewServer(s.Handler())
 	s.Auth.PublicURL = ts.URL
 	t.Cleanup(ts.Close)
-	return ts
+	return ts, pool
 }
 
 func getJSON(t *testing.T, c *http.Client, req *http.Request, out any) int {
@@ -115,6 +124,41 @@ func TestPOIs(t *testing.T) {
 	}
 	if code := getJSON(t, http.DefaultClient, get(ts.URL+"/api/pois/nearby?lat=x"), nil); code != 400 {
 		t.Fatal("bad lat should be 400, got", code)
+	}
+}
+
+// A crowded tile shows a limited, fixed pick that both endpoints agree on.
+func TestPlacesPerTile(t *testing.T) {
+	ts, pool := setupDB(t)
+	var crowd []osm.POI
+	for i := range 40 {
+		crowd = append(crowd, osm.POI{OSMType: "node", OSMID: int64(900000 + i), Kind: "amenity=cafe", Category: "food", Tags: map[string]string{"amenity": "cafe"}, Lat: 10.001 + float64(i)*1e-6, Lon: 10.001})
+	}
+	load := func(path string) map[int64]bool {
+		var r struct{ POIs []api.POI }
+		getJSON(t, http.DefaultClient, get(ts.URL+path), &r)
+		ids := map[int64]bool{}
+		for _, p := range r.POIs {
+			ids[p.ID] = true
+		}
+		return ids
+	}
+	if _, err := osm.Upsert(context.Background(), pool, crowd); err != nil {
+		t.Fatal(err)
+	}
+	first := load("/api/pois?bbox=10,10,10.01,10.01")
+	if len(first) != 5 {
+		t.Fatalf("got %d places in one tile, want 5", len(first))
+	}
+	slices.Reverse(crowd)
+	if _, err := osm.Upsert(context.Background(), pool, crowd); err != nil {
+		t.Fatal(err)
+	}
+	if again := load("/api/pois?bbox=10,10,10.01,10.01"); !maps.Equal(first, again) {
+		t.Fatalf("pick changed after reseeding: %v then %v", first, again)
+	}
+	if near := load("/api/pois/nearby?lat=10.001&lon=10.001&radius=500"); !maps.Equal(first, near) {
+		t.Fatalf("nearby shows %v, map shows %v", near, first)
 	}
 }
 

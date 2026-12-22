@@ -150,7 +150,7 @@ func (c *Client) Fetch(ctx context.Context, b BBox) ([]Element, error) {
 	return data.Elements, nil
 }
 
-// Upsert writes POIs in chunks, keyed on (osm_type, osm_id).
+// Upsert writes POIs in chunks, keyed on (osm_type, osm_id), then re-ranks places within their map tiles.
 func Upsert(ctx context.Context, pool *pgxpool.Pool, pois []POI) (int, error) {
 	const chunk = 500
 	for i := 0; i < len(pois); i += chunk {
@@ -166,6 +166,9 @@ func Upsert(ctx context.Context, pool *pgxpool.Pool, pois []POI) (int, error) {
 		if err != nil {
 			return 0, err
 		}
+	}
+	if _, err := pool.Exec(ctx, `SELECT rank_pois()`); err != nil {
+		return 0, err
 	}
 	return len(pois), nil
 }

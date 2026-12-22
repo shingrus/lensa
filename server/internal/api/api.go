@@ -19,11 +19,12 @@ import (
 )
 
 type Server struct {
-	DB         *pgxpool.Pool
-	Auth       *auth.Service
-	OSM        *osm.Client
-	AppleAppID string // <TEAM_ID>.<bundle id>
-	Static     fs.FS
+	DB          *pgxpool.Pool
+	Auth        *auth.Service
+	OSM         *osm.Client
+	AppleAppID  string // <TEAM_ID>.<bundle id>
+	POIsPerTile int    // how many places show per zoom-16 map tile
+	Static      fs.FS
 }
 
 type POI struct {
@@ -219,8 +220,8 @@ func (s *Server) nearby(w http.ResponseWriter, r *http.Request) {
 	pois, err := s.queryPOIs(r.Context(), `
 		SELECT `+poiCols+`, round(ST_Distance(geom, pt)::numeric, 1)::float8
 		FROM pois, (SELECT ST_SetSRID(ST_MakePoint($2, $1), 4326)::geography AS pt) p
-		WHERE ST_DWithin(geom, pt, $3)
-		ORDER BY geom <-> pt LIMIT 500`, lat, lon, radius)
+		WHERE ST_DWithin(geom, pt, $3) AND tile_rank <= $4
+		ORDER BY geom <-> pt LIMIT 500`, lat, lon, radius, s.POIsPerTile)
 	if err != nil {
 		serverError(w, err)
 		return
@@ -228,7 +229,7 @@ func (s *Server) nearby(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"pois": pois})
 }
 
-// GET /api/pois?bbox=west,south,east,north — everything in the map viewport.
+// GET /api/pois?bbox=west,south,east,north — places in the map viewport. If there are too many, every tile loses some.
 func (s *Server) inBBox(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(r.URL.Query().Get("bbox"), ",")
 	if len(parts) != 4 {
@@ -250,8 +251,8 @@ func (s *Server) inBBox(w http.ResponseWriter, r *http.Request) {
 	}
 	pois, err := s.queryPOIs(r.Context(), `
 		SELECT `+poiCols+` FROM pois
-		WHERE geom && ST_MakeEnvelope($1, $2, $3, $4, 4326)::geography
-		LIMIT 2000`, b[0], b[1], b[2], b[3])
+		WHERE geom && ST_MakeEnvelope($1, $2, $3, $4, 4326)::geography AND tile_rank <= $5
+		ORDER BY tile_rank, id LIMIT 2000`, b[0], b[1], b[2], b[3], s.POIsPerTile)
 	if err != nil {
 		serverError(w, err)
 		return

@@ -69,3 +69,9 @@ only after the player has moved a few hundred metres, not on every GPS update.
 
 OSM tags are mapped to coarse game categories in `server/internal/osm/osm.go` (`POI_KINDS`):
 landmark, culture, nature, food, civic, sport, transit. Shops and other everyday places are left out on purpose.
+
+## How many places show
+
+Every place is stored, but the API returns only `POIS_PER_TILE` (default 5) per zoom-16 map tile, about 380 m across
+in London. The pick is random but fixed by OSM id, so all players see the same places every time. Change the number
+and restart the server; no reseed is needed.

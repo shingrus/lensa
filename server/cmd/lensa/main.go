@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -86,6 +87,10 @@ func loadDotEnv(path string) {
 }
 
 func withDB(ctx context.Context, fn func(*api.Server) error) error {
+	perTile, err := strconv.Atoi(env("POIS_PER_TILE", "5"))
+	if err != nil || perTile < 1 {
+		return errors.New("POIS_PER_TILE must be a positive number")
+	}
 	pool, err := db.Connect(ctx, env("DATABASE_URL", "postgres://lensa:lensa@localhost:5432/lensa"))
 	if err != nil {
 		return err
@@ -100,9 +105,10 @@ func withDB(ctx context.Context, fn func(*api.Server) error) error {
 			DB: pool, PublicURL: env("PUBLIC_URL", "http://localhost:"+env("PORT", "3000")),
 			SMTPURL: os.Getenv("SMTP_URL"), MailFrom: env("MAIL_FROM", "Lensa <login@example.com>"),
 		},
-		OSM:        osm.NewClient(os.Getenv("OVERPASS_URL")),
-		AppleAppID: env("APPLE_APP_ID", "ABCDE12345.com.example.lensa"),
-		Static:     web.Files,
+		OSM:         osm.NewClient(os.Getenv("OVERPASS_URL")),
+		POIsPerTile: perTile,
+		AppleAppID:  env("APPLE_APP_ID", "ABCDE12345.com.example.lensa"),
+		Static:      web.Files,
 	})
 }
 
