@@ -1,5 +1,6 @@
 // The place card, the fight and the Base panel, and saving progress. The rules are in game.js.
 import * as game from './game.js';
+import { drawMonster, monsterTraits } from './monster.js';
 
 const KEY = 'lensa.progress';
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -22,6 +23,8 @@ function h(tag, props = {}, ...children) {
 }
 const button = (text, onclick, props = {}) => h('button', { type: 'button', onclick, ...props }, text);
 const placeName = place => place.name || 'Unnamed';
+const shadowName = place => monsterTraits(place, game.shadowLevel(place.id)).name;
+const shadowMonster = (place, options) => drawMonster(place, game.shadowLevel(place.id), options);
 const rewardText = place => {
   const i = game.fixedIngredient(place);
   return i ? game.INGREDIENTS[i] : 'Random ingredient';
@@ -54,9 +57,11 @@ function fillBar(el, fromXp, toXp) {
 // A die is a button that stays put, so it can always be tapped, with a face inside it that moves.
 
 function makeDie(onclick) {
-  const num = h('span'), dots = h('span', { class: 'dots' });
-  const face = h('span', { class: 'face' }, num, dots);
-  return { el: h('button', { type: 'button', class: 'die', onclick }, face), face, num, dots, value: null, timers: [] };
+  const num = h('span');
+  const face = h('span', { class: 'face' }, num);
+  const el = h('button', { type: 'button', class: 'die', onclick }, face);
+  const counter = h('div', { class: 'left', 'aria-hidden': 'true' }); // the button's label says it too
+  return { el, slot: h('div', {}, el, counter), face, num, counter, value: null, timers: [] };
 }
 
 // Ends any animation and shows the die's real number.
@@ -67,17 +72,62 @@ function settle(die) {
   die.num.textContent = die.value;
 }
 
-function drop(die, i) {
-  settle(die);
+// The fall of a die onto the table, for both sides' dice.
+function fall(el, i) {
   if (reducedMotion()) return;
   const turn = i % 2 ? 30 : -30;
-  die.face.animate([
+  el.animate([
     { transform: `translateY(-90px) rotate(${turn}deg)`, opacity: 0, easing: 'ease-in' },
     { opacity: 1, offset: 0.2 },
     { transform: 'translateY(0) rotate(0deg)', offset: 0.65, easing: 'ease-out' },
     { transform: 'translateY(-10px) rotate(0deg)', offset: 0.82, easing: 'ease-in' },
     { transform: 'translateY(0) rotate(0deg)' },
   ], { duration: 360, delay: i * 70, fill: 'backwards' });
+}
+
+function drop(die, i) {
+  settle(die);
+  fall(die.face, i);
+}
+
+const wobble = (x, angle = 0) => ({ transform: `translateX(${x}px) rotate(${angle}deg)` });
+
+// A die with no rerolls left shakes, and its counter flashes.
+function refuse(die) {
+  settle(die);
+  die.counter.getAnimations().forEach(a => a.cancel());
+  die.counter.animate([{ background: 'transparent', color: 'inherit' }, { background: '#ff7a59', color: '#fff', offset: 0.3 },
+    { background: 'transparent', color: 'inherit' }], { duration: 500 });
+  if (reducedMotion()) return;
+  die.face.animate([wobble(0), wobble(-4), wobble(4), wobble(-2), wobble(0)], { duration: 250 });
+}
+
+// --- the Shadow ---
+
+// It shakes and flashes when hit, then lunges if it hits back. The idle bob is in the CSS, on the
+// drawing inside this element, so the two don't replace each other.
+function react(el, { dealt, taken }) {
+  el.getAnimations().forEach(a => a.cancel());
+  if (reducedMotion()) return;
+  if (dealt) {
+    el.animate([wobble(0), { ...wobble(-7, -6), filter: 'brightness(2.6)' }, { ...wobble(7, 6), filter: 'brightness(1)' },
+      { ...wobble(-4, -3), filter: 'brightness(2)' }, { ...wobble(0), filter: 'brightness(1)' }], { duration: 350 });
+  }
+  if (taken) {
+    el.animate([{ transform: 'translateY(0) scale(1)' }, { transform: 'translateY(-6px) scale(.92)', offset: 0.25 },
+      { transform: 'translateY(22px) scale(1.3)', offset: 0.55 }, { transform: 'translateY(0) scale(1)' }],
+    { duration: 450, delay: 400 });
+  }
+}
+
+const rollText = ({ shadowDice, plus }) => [...shadowDice, ...(plus ? [plus] : [])].join(' + ');
+
+// Shows the Shadow's roll as small dark dice. They stay until the next attack.
+function showShadowDice(el, name, { shadowDice, plus }) {
+  el.setAttribute('aria-label', `${name} rolled ${shadowDice.join(' and ')}${plus ? `, plus ${plus}` : ''}`);
+  const dice = shadowDice.map(value => h('span', { class: 'shadow-die' }, String(value)));
+  el.replaceChildren(...dice, ...(plus ? [h('b', {}, `+${plus}`)] : []));
+  dice.forEach(fall);
 }
 
 // The number on screen stays until near the top of the jump, flickers there, and ends on die.value,
@@ -133,13 +183,14 @@ export function initPlay({ getPlayer, onWonChange }) {
 
   function cardView(place) {
     const level = game.shadowLevel(place.id);
-    const { health, hit } = game.LEVELS[level];
+    const { health } = game.LEVELS[level];
     const won = game.isWon(progress, place.id);
     return [
       header(placeName(place)),
       h('div', { class: 'msg' }, `${place.kind} · ${place.category}`),
-      h('p', {}, h('b', {}, `Shadow level ${level}`), ` · health ${health} · hits for ${hit}`),
-      h('p', {}, `Reward: ${rewardText(place)} · ${game.XP_PER_WIN[level]} XP`),
+      h('div', { class: 'foe-card' }, shadowMonster(place, { defeated: won }), h('div', {},
+        h('p', {}, h('b', {}, `${shadowName(place)}, Shadow level ${level}`), ` · health ${health} · hits for ${game.hitRange(level)}`),
+        h('p', {}, `Reward: ${rewardText(place)} · ${game.XP_PER_WIN[level]} XP`))),
       won ? h('p', { class: 'won' }, '✨ You have won this place.') : [
         h('div', { class: 'msg' }, distanceText(place)),
         button('Fight', () => startBattle(place), { class: 'wide', disabled: !game.canFight(progress, place, getPlayer()) }),
@@ -254,7 +305,7 @@ export function initPlay({ getPlayer, onWonChange }) {
       return renderBattle();
     }
     const next = game.reroll(battle.fight, i);
-    if (next === battle.fight) return;
+    if (next === battle.fight) return refuse(battle.view.dice[i]);
     battle.fight = next;
     battle.message = 'Rerolled.';
     jump(battle.view.dice[i]);
@@ -264,9 +315,11 @@ export function initPlay({ getPlayer, onWonChange }) {
   function doAttack() {
     const fight = game.attack(battle.fight);
     const { dealt, taken, blocked } = fight.last;
+    const name = shadowName(battle.place);
     battle.fight = fight;
     battle.fire = null;
-    battle.message = `You hit for ${dealt}.` + (fight.over === 'win' ? '' : blocked ? ' Stone blocked the Shadow.' : ` Shadow hit for ${taken}.`);
+    battle.message = `You hit for ${dealt}.` + (fight.over === 'win' ? ''
+      : ` ${name} rolled ${rollText(fight.last)}` + (blocked ? '. Stone blocked it.' : ` and hit for ${taken}.`));
     if (fight.over === 'win') {
       const result = game.applyWin(progress, battle.place);
       battle.reward = result.reward;
@@ -275,7 +328,12 @@ export function initPlay({ getPlayer, onWonChange }) {
       onWonChange();
     }
     renderBattle();
-    if (!fight.over) battle.view.dice.forEach(drop);
+    if (fight.over === 'lose') react($('battle-card').querySelector('.foe-body'), { dealt: 0, taken });
+    if (fight.over) return;
+    const { dice, body, rolled } = battle.view;
+    dice.forEach(drop);
+    showShadowDice(rolled, name, fight.last);
+    react(body, fight.last);
   }
 
   function potionButton(key, i) {
@@ -300,21 +358,23 @@ export function initPlay({ getPlayer, onWonChange }) {
       button('Cancel', () => { battle.fire = null; renderBattle(); }, { class: 'ghost wide' }));
   }
 
-  // The dice stay in the page for the whole fight, so a redraw doesn't cut off their animations.
-  // Everything above and below them is rebuilt.
+  // The Shadow and both sides' dice stay in the page for the whole fight, so a redraw doesn't cut off
+  // their animations. The rest is rebuilt.
   function renderFight() {
     const { fight, fire, place } = battle;
     const { name, damage } = game.score(fight.dice);
     const isNew = !battle.view;
     if (isNew) {
       const dice = fight.dice.map((_, i) => makeDie(() => tapDie(i)));
-      battle.view = { top: h('div'), dice, bottom: h('div') };
-      $('battle-card').replaceChildren(battle.view.top, h('div', { class: 'dice' }, dice.map(d => d.el)), battle.view.bottom);
+      const body = h('div', { class: 'foe-body' }, shadowMonster(place));
+      const rolled = h('div', { class: 'shadow-dice', role: 'img' }); // filled by the first attack
+      battle.view = { top: h('div'), body, rolled, dice, bottom: h('div') };
+      $('battle-card').replaceChildren(h('h2', {}, placeName(place)), h('div', { class: 'foe' }, body, rolled),
+        battle.view.top, h('div', { class: 'dice' }, dice.map(d => d.slot)), battle.view.bottom);
     }
     const { top, dice, bottom } = battle.view;
     top.replaceChildren(...[
-      h('h2', {}, placeName(place)),
-      bar(`Shadow (hits for ${fight.hit})`, fight.shadowHealth, game.LEVELS[fight.level].health, 'shadow'),
+      bar(`${shadowName(place)} (hits for ${game.hitRange(fight.level)})`, fight.shadowHealth, game.LEVELS[fight.level].health, 'shadow'),
       bar('You', fight.health, fight.maxHealth, 'you'),
       fight.blocking ? h('div', { class: 'block' }, "🛡 Stone will block the Shadow's next hit") : null,
       h('div', { class: 'message', role: 'status' }, battle.message),
@@ -323,9 +383,8 @@ export function initPlay({ getPlayer, onWonChange }) {
       const left = fight.rerolls[i];
       die.value = fight.dice[i];
       if (!die.timers.length) die.num.textContent = die.value;
-      die.dots.replaceChildren(...Array.from({ length: left }, () => h('i')));
+      die.counter.textContent = `${left} left`;
       die.el.classList.toggle('target', fire?.die === i);
-      die.el.setAttribute('aria-disabled', String(!fire && !left));
       die.el.setAttribute('aria-label', `Die ${i + 1}: ${die.value}, ${left} ${left === 1 ? 'reroll' : 'rerolls'} left`);
     });
     bottom.replaceChildren(...[
@@ -344,7 +403,8 @@ export function initPlay({ getPlayer, onWonChange }) {
     const { fight, reward, place } = battle;
     if (fight.over === 'lose') {
       return [
-        h('h2', {}, 'The Shadow wins'),
+        h('h2', {}, `${shadowName(place)} wins`),
+        h('div', { class: 'foe' }, h('div', { class: 'foe-body' }, shadowMonster(place))),
         h('p', {}, battle.message),
         button('Try again', () => startBattle(place), { class: 'wide', disabled: !game.canFight(progress, place, getPlayer()) }),
         h('div', { class: 'msg' }, distanceText(place)),
@@ -353,6 +413,7 @@ export function initPlay({ getPlayer, onWonChange }) {
     }
     return [
       h('h2', {}, '✨ You won!'),
+      h('div', { class: 'foe' }, h('div', { class: 'foe-body' }, shadowMonster(place, { defeated: true }))),
       h('p', {}, `${battle.message} ${placeName(place)} is lit.`),
       reward ? [h('p', {}, h('b', {}, `+${reward.xp} XP`)), levelBar(progress.xp)] : null,
       reward?.newLevel ? h('p', { class: 'won' }, `Level ${reward.newLevel}! Max health is now ${game.maxHealth(reward.newLevel)}.`) : null,

@@ -5,7 +5,8 @@
 // --- numbers to tune ---
 export const ACTION_RADIUS_M = 60;
 export const PLAYER_HEALTH = 20;
-export const LEVELS = { 1: { health: 30, hit: 5 }, 2: { health: 55, hit: 7 }, 3: { health: 80, hit: 8 } };
+// A Shadow's hit is the sum of its dice plus `plus`.
+export const LEVELS = { 1: { health: 30, dice: 1, plus: 1 }, 2: { health: 55, dice: 2, plus: 0 }, 3: { health: 80, dice: 2, plus: 1 } };
 export const LEVEL_SHARE = [50, 35, 15]; // percent of places at level 1, 2, 3
 export const DICE = 3;
 export const REROLLS = 2;
@@ -94,7 +95,13 @@ export function score(dice) {
 
 // --- fight ---
 
-const roll = rng => Array.from({ length: DICE }, () => die(rng));
+const roll = (rng, count = DICE) => Array.from({ length: count }, () => die(rng));
+
+// What a Shadow of this level can hit for, such as "2–12".
+export function hitRange(level) {
+  const { dice, plus } = LEVELS[level];
+  return `${dice + plus}–${dice * 6 + plus}`;
+}
 
 const fullRerolls = () => Array(DICE).fill(REROLLS); // one allowance for each die
 
@@ -105,13 +112,12 @@ export function newFight(level, potions = [], rng = Math.random, playerHealth = 
     health: playerHealth,
     maxHealth: playerHealth,
     shadowHealth: LEVELS[level].health,
-    hit: LEVELS[level].hit,
     dice: roll(rng),
     rerolls: fullRerolls(), // left for each die this turn
     potions: potions.slice(0, MAX_POTIONS),
     blocking: false,
     over: null, // 'win' or 'lose'
-    last: null, // { dealt, taken, blocked }
+    last: null, // { dealt, taken, blocked, shadowDice, plus }; no Shadow dice on a win
   };
 }
 
@@ -143,11 +149,13 @@ export function attack(fight, rng = Math.random) {
   if (fight.over) return fight;
   const dealt = score(fight.dice).damage;
   const shadowHealth = Math.max(0, fight.shadowHealth - dealt);
-  if (!shadowHealth) return { ...fight, shadowHealth, over: 'win', last: { dealt, taken: 0, blocked: false } };
+  if (!shadowHealth) return { ...fight, shadowHealth, over: 'win', last: { dealt, taken: 0, blocked: false, shadowDice: [], plus: 0 } };
+  const { dice, plus } = LEVELS[fight.level];
+  const shadowDice = roll(rng, dice); // rolled before the player's new dice
   const blocked = fight.blocking;
-  const taken = blocked ? 0 : fight.hit;
+  const taken = blocked ? 0 : sum(shadowDice) + plus;
   const health = Math.max(0, fight.health - taken);
-  const next = { ...fight, shadowHealth, health, blocking: false, last: { dealt, taken, blocked } };
+  const next = { ...fight, shadowHealth, health, blocking: false, last: { dealt, taken, blocked, shadowDice, plus } };
   if (!health) return { ...next, over: 'lose' };
   return { ...next, dice: roll(rng), rerolls: fullRerolls() };
 }

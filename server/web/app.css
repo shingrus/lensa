@@ -58,12 +58,10 @@ button:disabled { cursor: default; }
 .message { margin: 8px 0; min-height: 1.4em; font-size: 14px; }
 .dice { display: grid; grid-template-columns: repeat(3, 80px); justify-content: center; gap: 16px; }
 button.die { position: relative; min-width: 0; aspect-ratio: 1; margin: 0; padding: 0; background: none; color: var(--ink); }
-button.die[aria-disabled="true"] { cursor: default; }
 .face { position: absolute; inset: 0; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; align-items: center;
   font-size: 40px; line-height: 1; background: #fff; border: 3px solid #cfe3d4; border-radius: 14px; }
-.dots { display: flex; gap: 4px; height: 8px; margin-top: 6px; }
-.dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
-.die[aria-disabled="true"] .face { opacity: .45; }
+.dice button.die { width: 100%; }
+.left { margin: 4px auto 0; width: max-content; padding: 0 8px; border-radius: 8px; font-size: 12px; font-weight: 700; }
 .die.target .face { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent); }
 .combo { margin: 10px 0 2px; text-align: center; font-weight: 700; }
 .combos { margin-bottom: 4px; text-align: center; font-size: 12px; opacity: .75; }
@@ -71,3 +69,16 @@ button.die[aria-disabled="true"] { cursor: default; }
 .actions button { flex: 1; }
 .numbers { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
 .numbers button { min-width: 0; padding: 0; }
+
+/* --- the Shadow --- */
+.monster { display: block; width: 100%; height: 100%; }
+.monster.defeated { filter: grayscale(1); opacity: .4; }
+.foe-card { display: flex; align-items: center; gap: 8px; }
+.foe-card .monster { flex: none; width: 96px; height: 96px; }
+.foe { display: grid; grid-template-columns: 1fr 110px 1fr; align-items: center; margin-top: 4px; }
+.foe-body { grid-column: 2; height: 110px; }
+.foe-body .monster:not(.defeated) { animation: bob 2.4s ease-in-out infinite; }
+@keyframes bob { 50% { transform: translateY(-5px); } }
+.shadow-dice { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px; }
+.shadow-die { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 7px; background: #2d2540; color: #fff; font-weight: 800; font-size: 18px; }
+@media (prefers-reduced-motion: reduce) { .foe-body .monster:not(.defeated) { animation: none; } }

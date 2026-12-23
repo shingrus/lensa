@@ -47,9 +47,10 @@ seeded data is untouched; they are skipped if it isn't running).
 Open http://localhost:3000. No sign-in is needed, and progress is saved in the browser's `localStorage`.
 
 1. **Walk.** The game follows your real location by default. To play at a desk, turn on **Test walk** and click an empty spot on the map to move there.
-2. **Fight.** Click a place to see its Shadow and reward. Within 60 m, press Fight. Three dice are rolled; tap one to
-   reroll it, up to twice for each die every turn, then attack. A pair, a straight (three in a row) or three of a kind
-   hits harder. The Shadow hits back if it survives.
+2. **Fight.** Click a place to see its Shadow, a monster drawn from the place's coordinates, and the reward. Within 60 m,
+   press Fight. Three dice are rolled; tap one to reroll it, up to twice for each die every turn (the counter under it
+   shows how many are left), then attack. A pair, a straight (three in a row) or three of a kind hits harder. If the
+   Shadow survives, it rolls its own dice and hits back.
 3. **Collect.** A win lights the place on the map and gives XP, an ingredient, and sometimes a recipe piece. XP raises
    your level (up to 10), and each level adds 2 max health.
 4. **Brew.** Open **Base** to brew potions. The Fire recipe is known; Wind and Stone need 3 pieces each.
@@ -57,9 +58,9 @@ Open http://localhost:3000. No sign-in is needed, and progress is saved in the b
 
 **Reset progress** is at the bottom of Base.
 
-The rules are in `server/web/game.js`, and the numbers to tune (health, hits, level shares, damage multipliers,
+The rules are in `server/web/game.js`, and the numbers to tune (health, Shadow dice, level shares, damage multipliers,
 reach, recipe chance, potion ingredients, XP and levels) are the constants at its top. Test them from `server/` with
-`node --test web/game.test.mjs`.
+`node --test web/game.test.mjs`. The monsters and their names are in `server/web/monster.js`.
 
 ## Deploy
 

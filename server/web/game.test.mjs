@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as g from './game.js';
+import * as m from './monster.js';
 
 // An rng that returns the given numbers in turn.
 const seq = (...values) => { let i = 0; return () => { assert.ok(i < values.length, 'rng used too often'); return values[i++]; }; };
@@ -36,7 +37,7 @@ test('level by id', () => {
   assert.ok(Math.abs(counts[1] - 5000) < 200, `level 1: ${counts[1]}`);
   assert.ok(Math.abs(counts[2] - 3500) < 200, `level 2: ${counts[2]}`);
   assert.ok(Math.abs(counts[3] - 1500) < 200, `level 3: ${counts[3]}`);
-  assert.deepEqual(g.LEVELS, { 1: { health: 30, hit: 5 }, 2: { health: 55, hit: 7 }, 3: { health: 80, hit: 8 } });
+  assert.deepEqual(g.LEVELS, { 1: { health: 30, dice: 1, plus: 1 }, 2: { health: 55, dice: 2, plus: 0 }, 3: { health: 80, dice: 2, plus: 1 } });
 });
 
 test('ingredient by place', () => {
@@ -122,9 +123,10 @@ test('a turn: each die has its own two rerolls', () => {
 });
 
 test('the Shadow hits back, then a new turn starts', () => {
-  const fight = g.attack({ ...withDice(2, [5, 5, 1]), rerolls: [0, 0, 0] }, faces(1, 1, 1));
+  const fight = g.attack({ ...withDice(2, [5, 5, 1]), rerolls: [0, 0, 0] }, faces(4, 3, 1, 1, 1));
   assert.equal(fight.shadowHealth, 45);
   assert.equal(fight.health, 13);
+  assert.deepEqual(fight.last, { dealt: 10, taken: 7, blocked: false, shadowDice: [4, 3], plus: 0 });
   assert.deepEqual(fight.rerolls, [2, 2, 2]);
   assert.deepEqual(fight.dice, [1, 1, 1]);
   assert.equal(fight.over, null);
@@ -135,13 +137,14 @@ test('winning: no hit back, and nothing more can be done', () => {
   assert.equal(fight.over, 'win');
   assert.equal(fight.shadowHealth, 0);
   assert.equal(fight.health, 20);
+  assert.deepEqual(fight.last.shadowDice, []); // seq() above: no roll
   assert.equal(g.attack(fight), fight);
   assert.equal(g.reroll(fight, 0), fight);
   assert.equal(g.usePotion(fight, 'wind'), fight);
 });
 
 test('losing: health stops at 0', () => {
-  const fight = g.attack({ ...withDice(3, [1, 2, 4]), health: 3 }, seq());
+  const fight = g.attack({ ...withDice(3, [1, 2, 4]), health: 3 }, faces(1, 1)); // no new dice for the player
   assert.equal(fight.over, 'lose');
   assert.equal(fight.health, 0);
 });
@@ -162,18 +165,20 @@ test('Wind gives every die one extra reroll, this turn only', () => {
   const fight = g.usePotion(start, 'wind');
   assert.deepEqual(fight.rerolls, [3, 2, 3]);
   assert.equal(g.usePotion(fight, 'wind'), fight); // used up
-  assert.deepEqual(g.attack(fight, faces(1, 1, 1)).rerolls, [2, 2, 2]);
+  assert.deepEqual(g.attack(fight, faces(1, 1, 1, 1, 1)).rerolls, [2, 2, 2]);
 });
 
 test('Stone blocks one hit and cannot be stacked', () => {
   let fight = g.usePotion(withDice(2, [1, 2, 4], ['stone', 'stone']), 'stone');
   assert.equal(g.usePotion(fight, 'stone'), fight);
-  fight = g.attack(fight);
+  fight = g.attack(fight, faces(6, 5, 1, 1, 1));
   assert.equal(fight.health, 20);
+  assert.equal(fight.last.taken, 0);
+  assert.deepEqual(fight.last.shadowDice, [6, 5]);
   assert.ok(fight.last.blocked);
   assert.ok(!fight.blocking);
   assert.equal(g.usePotion(fight, 'stone').blocking, true);
-  assert.equal(g.attack(fight).health, 13);
+  assert.equal(g.attack(fight, faces(4, 3, 1, 1, 1)).health, 13);
 });
 
 test('at most 3 potions, limited by what is owned', () => {
@@ -236,4 +241,47 @@ test('a save without valid xp gets it from its won places', () => {
   const won = { [idAt(1)]: true, [idAt(2)]: true, [idAt(3)]: true };
   for (const xp of [undefined, -1, 1.5, '40']) assert.equal(g.restoreProgress({ won, xp }).xp, 70);
   assert.equal(g.restoreProgress({ won, xp: 5 }).xp, 5);
+});
+
+test("the Shadow's hit is its dice plus its bonus, by level", () => {
+  for (const [level, count, plus, low, high] of [[1, 1, 1, 2, 7], [2, 2, 0, 2, 12], [3, 2, 1, 3, 13]]) {
+    assert.equal(g.hitRange(level), `${low}–${high}`);
+    for (const [value, taken] of [[1, low], [6, high]]) {
+      const shadow = Array(count).fill(value);
+      const fight = g.attack({ ...withDice(level, [1, 2, 4]), health: 99 }, faces(...shadow, 2, 3, 4));
+      assert.deepEqual(fight.last, { dealt: 4, taken, blocked: false, shadowDice: shadow, plus });
+      assert.equal(fight.health, 99 - taken);
+      assert.deepEqual(fight.dice, [2, 3, 4]); // the Shadow rolled first
+    }
+  }
+});
+
+// 200 places on a grid about 50 m apart.
+const nearby = Array.from({ length: 200 }, (_, i) => ({ lat: 51.5 + Math.floor(i / 20) * 0.00045, lon: -0.12 + (i % 20) * 0.0007 }));
+
+test('a place always has the same monster, whatever else it says about itself', () => {
+  for (const place of nearby.slice(0, 20)) {
+    assert.deepEqual(m.monsterTraits({ ...place, id: 5, name: 'x' }, 2), m.monsterTraits({ ...place }, 2));
+    assert.equal(m.monsterMarkup(m.monsterTraits(place, 2)), m.monsterMarkup(m.monsterTraits(place, 2)));
+  }
+  assert.deepEqual(m.monsterTraits({ lat: 51.500001, lon: -0.000001 }, 1), m.monsterTraits({ lat: 51.5, lon: 0 }, 1));
+});
+
+test('neighbouring places have different monsters', () => {
+  const traits = nearby.map(place => m.monsterTraits(place, 1));
+  assert.ok(new Set(traits.map(t => JSON.stringify(t))).size === 200);
+  assert.ok(new Set(traits.map(t => [t.body, t.head, t.limbs, t.eyes, Math.floor(t.hue / 60)].join())).size > 160);
+  assert.deepEqual(new Set(traits.map(t => t.body)), new Set(m.BODIES));
+  assert.deepEqual(new Set(traits.map(t => t.eyes)), new Set([1, 2, 3, 4]));
+});
+
+test('names are letters only, and the level keeps the look but makes it meaner', () => {
+  for (const place of nearby) {
+    const [one, three] = [1, 3].map(level => m.monsterTraits(place, level));
+    assert.match(one.name, /^[A-Z][a-z]+$/);
+    for (const key of ['name', 'body', 'hue', 'eyes']) assert.equal(three[key], one[key]);
+    assert.ok(['grin', 'fangs'].includes(three.mouth));
+    assert.notEqual(three.head, 'none');
+    for (const level of [1, 2, 3]) assert.doesNotMatch(m.monsterMarkup(m.monsterTraits(place, level)), /NaN|undefined|Infinity/);
+  }
 });

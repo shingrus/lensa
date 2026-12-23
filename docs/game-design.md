@@ -13,19 +13,22 @@ collect an ingredient, brew a potion, use it in a harder fight.
 - You can fight at a place within 60 m of you, measured in a straight line.
 - Each place has a Shadow whose level is worked out from the place's database `id`, so it never changes
   while the `id` stays the same.
+- Each Shadow's look and name are generated from the place's coordinates (to 5 decimals). A higher level
+  looks bigger and meaner. The code is `server/web/monster.js`.
 - A place you have won stays lit and can't be fought again.
 
-| Shadow level | Share of places | Health | Hits for | XP |
-| --- | --- | --- | --- | --- |
-| 1 | 50% | 30 | 5 | 10 |
-| 2 | 35% | 55 | 7 | 20 |
-| 3 | 15% | 80 | 8 | 40 |
+| Shadow level | Share of places | Health | Hit | Hits for | XP |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 50% | 30 | 1 die + 1 | 2–7 | 10 |
+| 2 | 35% | 55 | 2 dice | 2–12 | 20 |
+| 3 | 15% | 80 | 2 dice + 1 | 3–13 | 40 |
 
 ### Fight
 
 - You start every fight with full health: 20 at player level 1.
 - Each turn, 3 dice are rolled. Tap a die to reroll it, up to twice per die per turn. Attack at any time.
-- If the Shadow survives your attack, it hits back. At 0 health you lose, and you can try again at once.
+- If the Shadow survives your attack, it rolls its dice and hits back for their sum plus its bonus. A Stone
+  block takes no damage from the roll. At 0 health you lose, and you can try again at once.
 
 | Roll | Damage |
 | --- | --- |
@@ -72,6 +75,8 @@ A potion is gone when you use it, even if you lose, leave or refresh. Unused one
 | 3 dice instead of the first version's 5 | Requested after the first version. Two dice could only make a pair or nothing |
 | Tapping a die rerolls it at once | Quicker than choosing dice and pressing a button. Each die has its own 2 rerolls, so rerolling one never costs another |
 | A pair of 1s does 2 damage, even next to a 6 | The simplest reading of the damage table |
+| The monster is drawn from the place's coordinates | Everyone sees the same one, with nothing to store |
+| The Shadow rolls dice | So its hits aren't always the same |
 | Only one Stone block at a time | Otherwise a second Stone would be wasted |
 | Real location by default, Test walk optional | Players should see where they really are. Test walk is for playing at a desk |
 | Progress is saved only in the browser | No server changes were wanted for the prototype. It doesn't follow you to another device and can be edited to cheat |
@@ -85,8 +90,8 @@ players will win a bit less often.
 | Shadow level | 20 health | 20 health and one Stone | 26 health (player level 4) |
 | --- | --- | --- | --- |
 | 1 | about 100% | 100% | 100% |
-| 2 | 64% | 88% | 88% |
-| 3 | 26% | 59% | 59% |
+| 2 | 71% | 91% | 88% |
+| 3 | 28% | 56% | 50% |
 
 Level 1 is almost impossible to lose, which is fine for learning but may get boring.
 
