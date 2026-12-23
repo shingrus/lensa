@@ -1,4 +1,4 @@
-import { ACTION_RADIUS_M } from './game.js';
+import { ACTION_RADIUS_M, CATEGORY_INGREDIENT, INGREDIENTS } from './game.js';
 import { initPlay } from './play.js';
 
 const LONDON = [-0.1276, 51.5072];
@@ -21,6 +21,33 @@ function saveWalk() {
 
 const map = new maplibregl.Map({ container: 'map', style: 'style.json', center: testWalk ? walkPos : LONDON, zoom: 16, pitch: 50, maxPitch: 70 });
 map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
+
+// The legend: what each dot colour means and which ingredient its places give.
+function legendRow(categories, gives) {
+  const li = document.createElement('li');
+  for (const c of categories) {
+    const dot = document.createElement('span');
+    dot.className = 'dot';
+    dot.style.background = COLORS[c];
+    dot.setAttribute('aria-hidden', 'true');
+    li.append(dot);
+  }
+  const names = categories.join(', ');
+  li.append(`${names[0].toUpperCase()}${names.slice(1)} · ${gives}`);
+  return li;
+}
+const categories = Object.keys(COLORS);
+const glowRow = document.createElement('li');
+glowRow.textContent = '✨ Gold glow · a place you have lit';
+$('legend').append(
+  ...categories.filter(c => CATEGORY_INGREDIENT[c]).map(c => legendRow([c], INGREDIENTS[CATEGORY_INGREDIENT[c]])),
+  legendRow(categories.filter(c => !CATEGORY_INGREDIENT[c]), 'random'),
+  glowRow);
+$('legend-btn').onclick = () => {
+  const open = $('legend').hidden;
+  $('legend').hidden = !open;
+  $('legend-btn').setAttribute('aria-expanded', String(open));
+};
 
 let player = null;
 function circle([lon, lat], r, n = 64) {

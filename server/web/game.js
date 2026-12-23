@@ -15,23 +15,23 @@ export const MAX_LEVEL = PLAYER_LEVELS.length;
 export const XP_PER_LEVEL = 40; // going from player level n to n+1 costs n times this
 // Shadow levels from 1: [health, hit dice, hit plus]. A hit is the sum of the dice plus `plus`.
 export const SHADOWS = [
-  [69, 1, 2], [84, 1, 2], [97, 1, 2], [98, 1, 3], [148, 1, 3], [162, 2, 0], [185, 2, 0], [194, 2, 1],
-  [203, 2, 2], [275, 2, 2], [270, 2, 4], [289, 2, 5], [302, 3, 3], [332, 3, 4], [356, 3, 4], [369, 3, 6],
-  [375, 4, 5], [377, 4, 8], [407, 4, 10], [413, 5, 10], [415, 5, 14], [427, 5, 18],
+  [70, 1, 2], [98, 1, 2], [120, 1, 2], [127, 1, 3], [212, 1, 3], [227, 2, 0], [253, 2, 0], [262, 2, 1],
+  [271, 2, 2], [371, 2, 2], [362, 2, 4], [382, 2, 5], [395, 3, 3], [403, 3, 5], [429, 3, 5], [442, 3, 7],
+  [474, 4, 5], [473, 4, 8], [480, 4, 11], [512, 5, 10], [511, 5, 14], [524, 5, 18],
 ];
 export const MAX_SHADOW = SHADOWS.length;
 export const XP_PER_SHADOW_LEVEL = 10; // for a real win
 export const PRACTICE_XP_SHARE = 4; // a practice win gives a quarter of that, rounded up
 export const PRACTICE_INGREDIENT_CHANCE = 0.5;
 export const DAILY_LIGHT_STEP = 5; // one more daily ingredient for every so many light levels
-// What a hand adds to the dice in it.
-export const PAIR_BONUS = 5;
-export const TWO_PAIRS_BONUS = 12;
-export const THREE_BONUS = 32;
-export const STRAIGHT_BONUS = { 3: 15, 4: 41, 5: 36 }; // by how many dice are in a row
-export const FULL_HOUSE_BONUS = 50;
-export const FOUR_BONUS = 75;
-export const FIVE_BONUS = 95;
+// What a hand adds to the sum of all the dice.
+export const PAIR_BONUS = 10;
+export const TWO_PAIRS_BONUS = 25;
+export const THREE_BONUS = 45;
+export const STRAIGHT_BONUS = { 3: 25, 4: 60, 5: 60 }; // by how many dice are in a row
+export const FULL_HOUSE_BONUS = 75;
+export const FOUR_BONUS = 100;
+export const FIVE_BONUS = 125;
 export const TWIN_FACTOR = 2; // Twin multiplies the next attack by this
 export const PIECE_CHANCE = 0.5;
 export const PIECE_DROP_WINDOW = 3; // a piece is for one of the first this many unfinished recipes
@@ -116,25 +116,21 @@ export function levelGains(level, from = level - 1) {
 const die = rng => 1 + Math.floor(rng() * 6);
 const sum = list => list.reduce((a, b) => a + b, 0);
 
-// The best hand in 3, 4 or 5 dice. `counted` are the dice in it, lowest first, and `bonus` what the
-// hand adds to their sum.
+// The best hand in 3, 4 or 5 dice. `damage` is the sum of all the dice plus the hand's `bonus`.
 export function score(dice) {
   const sorted = [...dice].sort((a, b) => a - b);
-  // [how many, value], the biggest group first, then the higher value.
-  const groups = [...new Set(sorted)].map(v => [sorted.filter(d => d === v).length, v])
-    .sort(([a, x], [b, y]) => b - a || y - x);
-  const [[most, value], [next, second] = [0, 0]] = groups;
-  const hand = (name, bonus, counted) => ({ name, damage: bonus + sum(counted), bonus, counted: counted.sort((a, b) => a - b) });
-  const of = (n, v) => Array(n).fill(v);
+  // The sizes of the groups of equal dice, the biggest first.
+  const [most, next = 0] = [...new Set(sorted)].map(v => sorted.filter(d => d === v).length).sort((a, b) => b - a);
+  const hand = (name, bonus) => ({ name, bonus, damage: sum(dice) + bonus });
 
-  if (most === 5) return hand('Five of a kind', FIVE_BONUS, sorted);
-  if (most === 4) return hand('Four of a kind', FOUR_BONUS, of(4, value));
-  if (most === 3 && next === 2) return hand('Full house', FULL_HOUSE_BONUS, sorted);
-  if (sorted.every((d, i) => d === sorted[0] + i)) return hand('Straight', STRAIGHT_BONUS[dice.length], sorted);
-  if (most === 3) return hand('Three of a kind', THREE_BONUS, of(3, value));
-  if (next === 2) return hand('Two pairs', TWO_PAIRS_BONUS, [...of(2, value), ...of(2, second)]);
-  if (most === 2) return hand('Pair', PAIR_BONUS, of(2, value));
-  return hand('Highest die', 0, [sorted.at(-1)]);
+  if (most === 5) return hand('Five of a kind', FIVE_BONUS);
+  if (most === 4) return hand('Four of a kind', FOUR_BONUS);
+  if (most === 3 && next === 2) return hand('Full house', FULL_HOUSE_BONUS);
+  if (sorted.every((d, i) => d === sorted[0] + i)) return hand('Straight', STRAIGHT_BONUS[dice.length]);
+  if (most === 3) return hand('Three of a kind', THREE_BONUS);
+  if (next === 2) return hand('Two pairs', TWO_PAIRS_BONUS);
+  if (most === 2) return hand('Pair', PAIR_BONUS);
+  return hand('No hand', 0);
 }
 
 // --- fight ---
@@ -169,7 +165,7 @@ export function newFight(level, potions = {}, rng = Math.random, playerLevel = 1
     ...Object.fromEntries(LASTING.map(key => [key, false])),
     over: null, // 'win' or 'lose'
     // { dealt, taken, blocked, shadowDice, plus }, plus `halved` and `mirrored` when Haze or Mirror acted,
-    // and after an attack `formula`, such as "32 + (4 + 4 + 4)".
+    // and after an attack `formula`, such as "4 + 4 + 4 + 45 three of a kind".
     // No Shadow dice when your own blow or potion won.
     last: null,
   };
@@ -225,30 +221,24 @@ export function usePotion(fight, potion, options = {}, rng = Math.random) {
 
 export const attackDamage = fight => (score(fight.dice).damage + fight.bonus) * (fight.twin ? TWIN_FACTOR : 1);
 
-// The sum behind attackDamage for the dice on the table, such as "5 + (2 + 2) + 4", without the result.
-// A highest die with nothing added to it is just the number.
+// The sum behind attackDamage for the dice on the table, such as "6 + 2 + 2 + 10 pair + 1 level",
+// without the result.
 function damageTerms(fight) {
-  const { name, bonus, counted } = score(fight.dice);
-  const parts = name === 'Highest die' ? [...counted] : [bonus, `(${counted.join(' + ')})`];
-  if (fight.bonus) parts.push(fight.bonus);
+  const { name, bonus } = score(fight.dice);
+  const parts = [...fight.dice];
+  if (bonus) parts.push(`${bonus} ${name.toLowerCase()}`);
+  if (fight.bonus) parts.push(`${fight.bonus} level`);
   const added = parts.join(' + ');
-  if (!fight.twin) return added;
-  return `${parts.length > 1 ? `(${added})` : added} × ${TWIN_FACTOR}`;
+  return fight.twin ? `(${added}) × ${TWIN_FACTOR}` : added;
 }
 
-// Such as "5 + (2 + 2) = 9", "6 × 2 = 12", or just "6".
-export function damageFormula(fight) {
-  const terms = damageTerms(fight);
-  const total = `${attackDamage(fight)}`;
-  // A lone highest die is already the total, so it isn't written twice.
-  return terms === total ? total : `${terms} = ${total}`;
-}
+// Such as "6 + 2 + 2 + 10 pair = 20" or "(6 + 5 + 3 + 1 level) × 2 = 30".
+export const damageFormula = fight => `${damageTerms(fight)} = ${attackDamage(fight)}`;
 
 export function attack(fight, rng = Math.random) {
   if (fight.over) return fight;
   const dealt = attackDamage(fight);
-  const terms = damageTerms(fight);
-  const formula = terms === `${dealt}` ? 'highest die' : terms;
+  const formula = damageTerms(fight);
   const afterBlow = Math.max(0, fight.shadowHealth - dealt);
   if (!afterBlow) return { ...fight, twin: false, shadowHealth: 0, over: 'win', last: { ...wonAtOnce(dealt), formula } };
   const { dice, plus } = shadow(fight.level);

@@ -12,49 +12,68 @@ collect an ingredient, brew a potion, use it in a harder fight.
 
 - You can fight at a place within 60 m of you, measured in a straight line.
 - Shadow levels match player levels and go up to 22. Each is tuned so that a player of the same level
-  wins about 70% of the time.
+  wins 95% of the time at level 1, then 90%, 85% and 80%, and 70% from level 5.
 - A place has no fixed level. Its Shadow is one level above the highest you have beaten there, but never
   below your level and never more than 2 above it.
 - A win gives 10 XP for each level of the Shadow.
 - Each Shadow's look and name are generated from the place's coordinates (to 5 decimals). A Shadow above
   your level looks bigger and meaner. The code is `server/web/monster.js`.
 
-Chance to win without potions:
+Chance to win with the best rerolls and no potions, from `server/tools/balance.mjs`. New players win
+clearly less often, which is why the first levels are easy.
 
-| Shadow | Chance | On the place card |
-| --- | --- | --- |
-| Your level | 70% | Fair fight |
-| 1 level above | usually 40–55% | Hard |
-| 2 levels above | usually 15–35% | Very hard |
+| Your level | Avg damage a turn | Shadow of your level | 1 above | 2 above | Turns |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 30 | 95% | 75% | 52% | 2.9 |
+| 2 | 31 | 90% | 73% | 45% | 3.6 |
+| 3 | 35 | 85% | 62% | 3% | 3.8 |
+| 4 | 36 | 80% | 10% | 4% | 3.9 |
+| 5 | 56 | 70% | 52% | 38% | 4.0 |
+| 6 | 58 | 70% | 56% | 34% | 4.1 |
+| 7 | 64 | 70% | 49% | 30% | 4.1 |
+| 8 | 66 | 70% | 50% | 9% | 4.1 |
+| 9 | 68 | 70% | 21% | 7% | 4.2 |
+| 10 | 91 | 70% | 45% | 22% | 4.3 |
+| 11 | 94 | 70% | 47% | 23% | 4.0 |
+| 12 | 97 | 70% | 46% | 21% | 4.1 |
+| 13 | 100 | 70% | 46% | 31% | 4.1 |
+| 14 | 103 | 70% | 57% | 31% | 4.1 |
+| 15 | 110 | 70% | 46% | 19% | 4.1 |
+| 16 | 113 | 70% | 40% | 22% | 4.1 |
+| 17 | 116 | 70% | 45% | 24% | 4.3 |
+| 18 | 119 | 70% | 47% | 19% | 4.2 |
+| 19 | 122 | 70% | 37% | 23% | 4.2 |
+| 20 | 125 | 70% | 43% | 25% | 4.3 |
 
-Just before a new die it is harder, because the stronger Shadows are tuned for a player who already has
-the extra die: at levels 4 and 9, a Shadow 1 level above is a 16–26% fight, and at levels 3 and 8, a
-Shadow 2 above is about 10%.
+The place card calls a Shadow of your level a "Fair fight", 1 above "Hard" and 2 above "Very hard".
+
+Just before a new die it is much harder, because the stronger Shadows are tuned for a player who already
+has the extra die: see levels 3, 4, 8 and 9 in the table.
 
 | Shadow level | Health | Hits for |
 | --- | --- | --- |
-| 1 | 69 | 3–8 |
-| 2 | 84 | 3–8 |
-| 3 | 97 | 3–8 |
-| 4 | 98 | 4–9 |
-| 5 | 148 | 4–9 |
-| 6 | 162 | 2–12 |
-| 7 | 185 | 2–12 |
-| 8 | 194 | 3–13 |
-| 9 | 203 | 4–14 |
-| 10 | 275 | 4–14 |
-| 11 | 270 | 6–16 |
-| 12 | 289 | 7–17 |
-| 13 | 302 | 6–21 |
-| 14 | 332 | 7–22 |
-| 15 | 356 | 7–22 |
-| 16 | 369 | 9–24 |
-| 17 | 375 | 9–29 |
-| 18 | 377 | 12–32 |
-| 19 | 407 | 14–34 |
-| 20 | 413 | 15–40 |
-| 21 | 415 | 19–44 |
-| 22 | 427 | 23–48 |
+| 1 | 70 | 3–8 |
+| 2 | 98 | 3–8 |
+| 3 | 120 | 3–8 |
+| 4 | 127 | 4–9 |
+| 5 | 212 | 4–9 |
+| 6 | 227 | 2–12 |
+| 7 | 253 | 2–12 |
+| 8 | 262 | 3–13 |
+| 9 | 271 | 4–14 |
+| 10 | 371 | 4–14 |
+| 11 | 362 | 6–16 |
+| 12 | 382 | 7–17 |
+| 13 | 395 | 6–21 |
+| 14 | 403 | 8–23 |
+| 15 | 429 | 8–23 |
+| 16 | 442 | 10–25 |
+| 17 | 474 | 9–29 |
+| 18 | 473 | 12–32 |
+| 19 | 480 | 15–35 |
+| 20 | 512 | 15–40 |
+| 21 | 511 | 19–44 |
+| 22 | 524 | 23–48 |
 
 ### Fight
 
@@ -64,22 +83,22 @@ Shadow 2 above is about 10%.
 - If the Shadow survives your attack, it rolls its dice and hits back. Potions can block, halve or
   return that hit. At 0 health you lose, and you can try again at once.
 
-A better hand always beats a worse one. Each hand has a fixed bonus, plus the sum of the dice in it.
+Damage is the sum of all your dice, plus the bonus of your hand, plus your level's damage bonus. A
+better hand never does less than a worse one.
 
-| Hand | Damage | Example |
+| Hand | Bonus | Example |
 | --- | --- | --- |
-| Highest die | the die | 6 |
-| Pair | 5 + dice | 5 + (2 + 2) = 9 |
-| Two pairs | 12 + dice | 12 + (5 + 5 + 3 + 3) = 28 |
-| Three of a kind | 32 + dice | 32 + (4 + 4 + 4) = 44 |
-| Straight | 15, 41 or 36 + dice, with 3, 4 or 5 dice | 36 + (2 + 3 + 4 + 5 + 6) = 56 |
-| Full house | 50 + dice | 50 + (3 + 3 + 3 + 5 + 5) = 69 |
-| Four of a kind | 75 + dice | 75 + (6 + 6 + 6 + 6) = 99 |
-| Five of a kind | 95 + dice | 95 + (6 x 5) = 125 |
+| No hand | 0 | 6 + 5 + 3 = 14 |
+| Pair | 10 | 6 + 2 + 2 + 10 = 20 |
+| Two pairs | 25 | 5 + 5 + 3 + 3 + 1 + 25 = 42 |
+| Three of a kind | 45 | 4 + 4 + 4 + 2 + 1 + 45 = 60 |
+| Straight | 25 with 3 dice, 60 with 4 or 5 | 4 + 5 + 6 + 25 = 40 |
+| Full house | 75 | 3 + 3 + 3 + 5 + 5 + 75 = 94 |
+| Four of a kind | 100 | 6 + 6 + 6 + 6 + 2 + 100 = 126 |
+| Five of a kind | 125 | 6 x 5 + 125 = 155 |
 
 - A straight must use all your dice: 3 in a row with 3 dice, 5 in a row with 5.
 - With 3 or 4 dice, the hands that need more dice don't exist yet.
-- Your level's damage bonus is added to every attack.
 
 ### Lit places
 
@@ -190,7 +209,8 @@ Dice and rerolls come only from levels, so nobody is stuck through bad luck.
 
 | Decision | Why |
 | --- | --- |
-| Poker hands: a fixed bonus per hand plus the dice in it | With sum and multiplier rules, a pair of 2s did less than a single 6, although a pair is rarer. Now a rarer hand always does more |
+| Poker hands: all the dice plus a bonus for the hand | With sum and multiplier rules, a pair of 2s did less than a single 6, although a pair is rarer. Counting only the dice in the hand was tried first, but it wasted the other dice and read badly ("5 + (2 + 2)") |
+| The first levels are easy: 95%, 90%, 85%, 80% against a Shadow of your level | At 70% from the start, a new player lost about every second fight |
 | One reroll counter shared by all dice | Every reroll is a choice between dice |
 | 3 dice at the start, a 4th at level 5, a 5th at level 10 | A new die is the big reward: average damage per turn goes from about 21 to 38 to 60. Rerolls are the small rewards between |
 | 20 player levels with small steps | Numbers stay readable: at level 20, health is 111 and the damage bonus +35 |
@@ -213,13 +233,24 @@ Dice and rerolls come only from levels, so nobody is stuck through bad luck.
 
 ## Balance
 
-Fights were calculated exactly, for the best choice for damage every time and without potions. Real
-players will win a bit less often.
+`server/tools/balance.mjs` reads the rules from `game.js` and calculates the chances exactly: the hands,
+every level's win chances, and how much the player's rerolls matter. Run it from `server/`, before and
+after any change to the numbers:
 
-- Each Shadow's health was set so that a player of its level wins 70%, with hits that take about a
-  quarter of that player's health. Fights last about 4 turns.
-- **Problem: choices are almost automatic.** "Keep the matching dice, reroll another" wins 67% where
-  perfect play wins 68%. The game rewards luck, not thinking.
+```sh
+node tools/balance.mjs --json > before.json    # a snapshot
+node tools/balance.mjs --compare before.json   # what changed since
+node tools/balance.mjs --tune                  # Shadow numbers that meet the targets
+```
+
+`tools/balance.test.mjs` fails when a level's chance against its own Shadow is more than 2 points from
+its target.
+
+- Each Shadow's health is the highest at which a player of its level still meets the target, with hits
+  that take about a quarter of that player's health. Fights last about 4 turns, under 3 at level 1.
+- **Problem: choices are almost automatic.** "Keep the matching dice, reroll another" wins about as
+  often as perfect play (level 1: 95% against 95%, level 5: 63% against 70%, level 10: 70% against 70%, level 20: 68% against 70%).
+  The game mostly rewards luck, not thinking.
 
 ## Long-term goal: light your city
 
@@ -262,6 +293,7 @@ Places lit, golden squares, your brightest place, and your achievements.
    to level 20 with 5 to 10 places on a daily route.
 4. Potions have fixed numbers (Tonic heals 6, Thunder does 20), which become weak at high levels.
 5. The level and Shadow tables, XP and practice rewards are first guesses from simulation, not yet played.
+   The Shadows just before a new die (see Places and Shadows) are much too hard.
 6. A reward for level 20.
 
 ## Maybe later

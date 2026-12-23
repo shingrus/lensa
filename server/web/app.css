@@ -23,6 +23,11 @@ button { min-height: 44px; min-width: 44px; touch-action: manipulation; }
 button:disabled { cursor: default; }
 .switch { display: flex; align-items: center; gap: 8px; min-height: 44px; font-weight: 700; cursor: pointer; }
 .switch input { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--accent); }
+.switch-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.switch-row button { margin: 0; }
+.legend { list-style: none; margin: 6px 0 0; padding: 0; font-size: 13px; line-height: 20px; }
+.legend li { display: flex; align-items: center; gap: 4px; }
+.dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
 
 #base-btn { position: absolute; z-index: 11; left: calc(12px + env(safe-area-inset-left)); bottom: calc(16px + env(safe-area-inset-bottom));
   margin: 0; padding: 10px 22px; box-shadow: 0 6px 24px rgba(0,0,0,.2); }
@@ -60,8 +65,6 @@ button:disabled { cursor: default; }
   background: rgba(20,30,40,.55); padding: calc(8px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left)); }
 .battle-card { width: 100%; max-width: 420px; max-height: 100%; overflow-y: auto; overscroll-behavior: contain; box-sizing: border-box;
   background: #fff; border-radius: 20px; padding: 14px; overflow-wrap: anywhere; }
-/* A fixed height while fighting: the card sits on the bottom edge, so otherwise the dice would move. */
-.battle-card.fighting { height: 100%; max-height: 700px; }
 .bar { margin-top: 8px; }
 .bar-label { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }
 .track { height: 12px; border-radius: 6px; background: #e8ecea; overflow: hidden; }
@@ -71,6 +74,10 @@ button:disabled { cursor: default; }
 .level .track { height: 8px; }
 .level .fill { background: var(--accent); }
 .active { min-height: 18px; margin-top: 4px; font-weight: 700; font-size: 13px; line-height: 18px; color: #4b5563; }
+/* The card sits on the bottom edge, so everything under the dice must keep its height or they would
+   move: play.js keeps this part as tall as it was when the fight started, with Leave at its end. */
+.under-dice { display: flex; flex-direction: column; }
+.under-dice > .wide:last-child { margin-top: auto; }
 .potions { display: grid; gap: 8px; }
 .potions button { display: block; width: 100%; padding: 8px 2px; font-size: 14px; }
 .potions small { display: block; margin-top: 2px; text-align: center; font-size: 11px; line-height: 1.2; }

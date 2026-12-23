@@ -415,19 +415,12 @@ export function initPlay({ getPlayer, getPlaces, onLightChange, onCollect }) {
     react(body, fight.last);
   }
 
-  // Fire's chooser is shorter than the potions it replaces, so the card's scroll is put back after it.
-  function closeFire() {
-    const { scroll } = battle.fire;
-    battle.fire = null;
-    return () => { $('battle-card').scrollTop = scroll; };
-  }
-
   function potionButton(key) {
     const { effect } = game.RECIPES[key];
     return h('div', {},
       button(`${title(key)} ×${battle.fight.potions[key]}`, () => {
         if (key !== 'fire') return drink(key, {});
-        battle.fire = { die: null, scroll: $('battle-card').scrollTop };
+        battle.fire = { die: null };
         renderBattle();
       }, { class: 'ghost', disabled: !game.canUse(battle.fight, key), 'data-key': `potion-${key}`, 'aria-describedby': `effect-${key}` }),
       h('small', { id: `effect-${key}` }, effect));
@@ -445,12 +438,11 @@ export function initPlay({ getPlayer, getPlaces, onLightChange, onCollect }) {
     return h('div', { class: 'fire' },
       h('div', {}, die === null ? 'Fire: tap a die to change.' : 'Fire: choose its new number.'),
       die === null ? null : h('div', { class: 'numbers' }, [1, 2, 3, 4, 5, 6].map(value => button(String(value), () => {
-        const restore = closeFire();
+        battle.fire = null;
         drink('fire', { index: die, value });
-        restore();
         pop(battle.view.dice[die]);
       }, { class: 'ghost' }))),
-      button('Cancel', () => { const restore = closeFire(); renderBattle(); restore(); }, { class: 'ghost wide' }));
+      button('Cancel', () => { battle.fire = null; renderBattle(); }, { class: 'ghost wide' }));
   }
 
   // The Shadow and both sides' dice stay in the page for the whole fight, so a redraw doesn't cut off
@@ -461,13 +453,12 @@ export function initPlay({ getPlayer, getPlaces, onLightChange, onCollect }) {
     const damage = game.attackDamage(fight);
     const active = game.LASTING.filter(key => fight[key]);
     const isNew = !battle.view;
-    $('battle-card').classList.add('fighting');
     if (isNew) {
       const dice = fight.dice.map((_, i) => makeDie(() => tapDie(i)));
       const body = h('div', { class: 'foe-body' }, drawMonster(place, battle.look));
       const rolled = h('div', { class: 'shadow-dice', role: 'img' }); // filled by the first attack
       const counter = h('div', { class: 'left' }); // rerolls left, for all the dice
-      battle.view = { top: h('div'), body, rolled, dice, counter, bottom: h('div') };
+      battle.view = { top: h('div'), body, rolled, dice, counter, bottom: h('div', { class: 'under-dice' }) };
       const head = h('div', { class: 'head' }, h('h2', {}, placeName(place)), fight.practice ? h('span', { class: 'tag' }, 'Practice') : '');
       $('battle-card').replaceChildren(head, h('div', { class: 'foe' }, body, rolled),
         battle.view.top, h('div', { class: 'dice' }, dice.map(d => d.el)), counter, battle.view.bottom);
@@ -477,8 +468,8 @@ export function initPlay({ getPlayer, getPlaces, onLightChange, onCollect }) {
     top.replaceChildren(...[
       bar(`${shadowName(place)}, level ${fight.level} (hits for ${game.hitRange(fight.level)})`, fight.shadowHealth, game.shadow(fight.level).health, 'shadow'),
       bar('You', fight.health, fight.maxHealth, 'you'),
-      h('div', { class: 'active' }, active.length ? `Active: ${active.map(title).join(' · ')}` : ''), // always there, so the dice stay put
       h('div', { class: 'message', role: 'status' }, battle.message),
+      h('div', { class: 'active' }, active.length ? `Active: ${active.map(title).join(' · ')}` : ''), // always there, to keep its place
     ].filter(Boolean));
     dice.forEach((die, i) => {
       die.value = fight.dice[i];
@@ -497,7 +488,11 @@ export function initPlay({ getPlayer, getPlaces, onLightChange, onCollect }) {
         button('Leave', endBattle, { class: 'ghost wide' }),
       ],
     ].flat());
-    if (isNew) dice.forEach(drop);
+    if (isNew) {
+      // Potions that run out and Fire's chooser are shorter than what's here now.
+      bottom.style.minHeight = `${bottom.offsetHeight}px`;
+      dice.forEach(drop);
+    }
   }
 
   function overView() {
@@ -540,7 +535,6 @@ export function initPlay({ getPlayer, getPlaces, onLightChange, onCollect }) {
       renderFight();
     } else {
       battle.view = null;
-      card.classList.remove('fighting');
       card.replaceChildren(...overView().flat(2).filter(Boolean));
       const gained = battle.reward?.xp;
       if (gained) fillBar(card.querySelector('.level'), progress.xp - gained, progress.xp);

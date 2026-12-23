@@ -49,7 +49,7 @@ Open http://localhost:3000. No sign-in is needed, and progress is saved in the b
 1. **Walk.** The game follows your real location by default. To play at a desk, turn on **Test walk** and click an empty spot on the map to move there.
 2. **Fight.** Click a place to see its Shadow, a monster drawn from the place's coordinates, and the reward. Within 60 m,
    press Fight. Your dice are rolled, 3 at first; tap one to reroll it. All the dice share the rerolls shown under
-   them. Then attack: poker hands such as a pair, a straight or a full house hit harder. If the Shadow survives, it
+   them. Then attack: all your dice count, and poker hands such as a pair, a straight or a full house add a bonus. If the Shadow survives, it
    rolls its own dice and hits back.
 3. **Collect.** A win lights the place and gives XP, an ingredient, and sometimes a recipe piece. XP raises your level
    (up to 20), which brings more dice, rerolls, health and damage. A lit place then has a stronger Shadow waiting,
@@ -64,7 +64,8 @@ Open http://localhost:3000. No sign-in is needed, and progress is saved in the b
 
 The rules are in `server/web/game.js`, and the numbers to tune (the level and Shadow tables, hand bonuses, reach,
 recipe chance, potion effects, the recipe table, XP and practice rewards) are the constants at its top. Test them from `server/` with
-`node --test web/game.test.mjs`. The monsters and their names are in `server/web/monster.js`.
+`node --test web/game.test.mjs tools/balance.test.mjs`. `node tools/balance.mjs` prints the win chances for every level;
+run it before and after changing the numbers (see its first lines). The monsters and their names are in `server/web/monster.js`.
 All the rules, and why they are that way, are in [docs/game-design.md](docs/game-design.md).
 
 ## Deploy
