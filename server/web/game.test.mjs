@@ -9,7 +9,10 @@ const seq = (...values) => { let i = 0; return () => { assert.ok(i < values.leng
 const face = d => (d - 1) / 6 + 0.01;
 const faces = (...dice) => seq(...dice.map(face));
 const withDice = (level, dice, potions = []) => ({ ...g.newFight(level, potions), dice });
-const stocked = () => ({ ...g.newProgress(), ingredients: { herb: 2, water: 2, stone: 2, ink: 2 }, pieces: { wind: 3, stone: 3 } });
+const keys = Object.keys(g.RECIPES);
+const counts = (given = {}) => ({ ...Object.fromEntries(keys.map(k => [k, 0])), ...given });
+const allPieces = () => Object.fromEntries(keys.map(k => [k, g.RECIPES[k].pieces]));
+const stocked = () => ({ ...g.newProgress(), ingredients: { herb: 2, water: 2, stone: 2, ink: 2 }, pieces: allPieces() });
 
 test('every damage row', () => {
   const rows = [
@@ -52,38 +55,65 @@ test('ingredient by place', () => {
   assert.equal(g.ingredientFor({ category: 'transit' }, seq(0.99)), 'ink');
 });
 
-test('brewing costs one of each ingredient', () => {
-  const need = { fire: ['herb', 'ink'], wind: ['herb', 'water'], stone: ['stone', 'water'] };
-  for (const [potion, used] of Object.entries(need)) {
+test('the recipe table', () => {
+  assert.deepEqual(keys, ['tonic', 'fire', 'haze', 'ember', 'wind', 'stone', 'tide', 'mirror', 'twin', 'elixir', 'thunder', 'titan', 'fate']);
+  assert.deepEqual(keys.map(k => g.RECIPES[k].pieces), [0, 0, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4]);
+  const sets = keys.map(k => JSON.stringify(Object.keys(g.INGREDIENTS).map(i => g.RECIPES[k].needs[i] ?? 0)));
+  assert.equal(new Set(sets).size, keys.length);
+  for (const k of keys) assert.ok(g.RECIPES[k].icon && g.RECIPES[k].effect);
+});
+
+test('brewing costs what the recipe says, duplicates included', () => {
+  for (const potion of keys) {
     const after = g.brew(stocked(), potion);
     assert.equal(after.potions[potion], 1);
-    for (const i of Object.keys(g.INGREDIENTS)) assert.equal(after.ingredients[i], used.includes(i) ? 1 : 2, `${potion} ${i}`);
+    for (const i of Object.keys(g.INGREDIENTS)) assert.equal(after.ingredients[i], 2 - (g.RECIPES[potion].needs[i] ?? 0), `${potion} ${i}`);
   }
+  const one = { ...stocked(), ingredients: { herb: 1, water: 1, stone: 1, ink: 1 } };
+  assert.equal(g.brew(one, 'tonic'), one); // needs 2 herb
 });
 
 test('brewing needs the ingredients and the recipe', () => {
-  const empty = g.newProgress();
+  const empty = { ...g.newProgress(), ingredients: { herb: 0, water: 0, stone: 0, ink: 0 } };
   assert.equal(g.brew(empty, 'fire'), empty);
-  const locked = { ...stocked(), pieces: { wind: 2, stone: 0 } };
+  assert.ok(!g.canBrewAny(empty));
+  const locked = { ...stocked(), pieces: counts({ wind: 1 }) };
   assert.equal(g.brew(locked, 'wind'), locked);
   assert.equal(g.brew(locked, 'stone'), locked);
   assert.equal(g.brew(locked, 'fire').potions.fire, 1);
 });
 
-test('recipe pieces drop half the time and stop when complete', () => {
+test('a new game can brew a Tonic, and nothing else', () => {
+  const start = g.newProgress();
+  assert.deepEqual(keys.filter(k => g.canBrew(start, k)), ['tonic']);
+  const after = g.brew(start, 'tonic');
+  assert.equal(after.potions.tonic, 1);
+  assert.equal(after.ingredients.herb, 0);
+  assert.ok(!g.canBrewAny(after));
+});
+
+test('recipe pieces drop half the time, for the first 3 unfinished recipes only', () => {
   const place = { id: 1, category: 'nature' };
   assert.equal(g.applyWin(g.newProgress(), place, seq(0.5)).reward.piece, null);
-  const got = g.applyWin(g.newProgress(), place, seq(0.49, 0));
-  assert.equal(got.reward.piece, 'wind');
-  assert.equal(got.progress.pieces.wind, 1);
-  assert.equal(got.progress.ingredients.herb, 1);
+  assert.deepEqual(g.searching(g.newProgress()), ['haze', 'ember', 'wind']);
+  for (const [r, piece] of [[0, 'haze'], [0.34, 'ember'], [0.99, 'wind']]) {
+    assert.equal(g.applyWin(g.newProgress(), place, seq(0.49, r)).reward.piece, piece);
+  }
+  const part = g.applyWin(g.newProgress(), place, seq(0, 0.99));
+  assert.equal(part.progress.pieces.wind, 1);
+  assert.equal(part.reward.newRecipe, null);
+  assert.equal(part.progress.ingredients.herb, 3);
+  const last = g.applyWin(part.progress, { id: 2, category: 'nature' }, seq(0, 0.99));
+  assert.equal(last.reward.newRecipe, 'wind');
+  assert.deepEqual(g.searching(last.progress), ['haze', 'ember', 'stone']);
+});
 
-  const last = g.applyWin({ ...g.newProgress(), pieces: { wind: 3, stone: 2 } }, place, seq(0, 0));
-  assert.equal(last.reward.piece, 'stone');
-  assert.equal(last.reward.newRecipe, 'stone');
-
-  const done = g.applyWin(stocked(), place, seq()); // no rng call: nothing left to drop
-  assert.equal(done.reward.piece, null);
+test('every recipe can be discovered, and then nothing more drops', () => {
+  let progress = g.newProgress(), id = 0;
+  while (g.searching(progress).length) progress = g.applyWin(progress, { id: ++id, category: 'nature' }, () => 0).progress;
+  assert.equal(id, keys.reduce((total, k) => total + g.RECIPES[k].pieces, 0));
+  assert.ok(keys.every(k => g.knowsRecipe(progress, k)));
+  assert.equal(g.applyWin(progress, { id: ++id, category: 'nature' }, seq()).reward.piece, null);
 });
 
 test('a won place gives nothing and cannot be fought again', () => {
@@ -176,13 +206,104 @@ test('Stone blocks one hit and cannot be stacked', () => {
   assert.equal(fight.last.taken, 0);
   assert.deepEqual(fight.last.shadowDice, [6, 5]);
   assert.ok(fight.last.blocked);
-  assert.ok(!fight.blocking);
-  assert.equal(g.usePotion(fight, 'stone').blocking, true);
+  assert.ok(!fight.stone);
+  assert.equal(g.usePotion(fight, 'stone').stone, true);
   assert.equal(g.attack(fight, faces(4, 3, 1, 1, 1)).health, 13);
 });
 
+test('Tonic and Elixir restore health, but not above the maximum or at full health', () => {
+  const full = withDice(1, [1, 2, 4], ['tonic', 'elixir']);
+  assert.equal(g.usePotion(full, 'tonic'), full);
+  assert.equal(g.usePotion(full, 'elixir'), full);
+  assert.equal(g.usePotion({ ...full, health: 5 }, 'tonic').health, 11);
+  const nearly = g.usePotion({ ...full, health: 18 }, 'tonic');
+  assert.equal(nearly.health, 20);
+  assert.deepEqual(nearly.potions, ['elixir']);
+  assert.equal(g.usePotion({ ...full, health: 1 }, 'elixir').health, 20);
+});
+
+test('Haze halves the next hit, rounded down', () => {
+  let fight = g.usePotion(withDice(2, [1, 2, 4], ['haze', 'haze']), 'haze');
+  assert.equal(g.usePotion(fight, 'haze'), fight);
+  fight = g.attack(fight, faces(4, 3, 1, 2, 4));
+  assert.deepEqual(fight.last, { dealt: 4, taken: 3, blocked: false, shadowDice: [4, 3], plus: 0, halved: true });
+  assert.equal(fight.health, 17);
+  assert.equal(g.attack(fight, faces(4, 3, 1, 2, 4)).health, 10); // gone
+});
+
+test('Ember and Thunder hit at once, and can win', () => {
+  const fight = withDice(2, [1, 2, 4], ['ember', 'thunder']);
+  assert.equal(g.usePotion(fight, 'ember').shadowHealth, 47);
+  assert.equal(g.usePotion(fight, 'thunder').shadowHealth, 35);
+  const place = { id: idAt(1), category: 'nature' };
+  for (const [potion, health] of [['ember', 8], ['thunder', 3]]) {
+    const won = g.usePotion({ ...withDice(1, [1, 2, 4], [potion]), shadowHealth: health }, potion);
+    assert.equal(won.over, 'win');
+    assert.equal(won.health, 20); // no hit back
+    assert.deepEqual(won.last.shadowDice, []);
+    const { progress, reward } = g.claimWin(g.newProgress(), won, place, seq(0.9));
+    assert.equal(reward.xp, 10);
+    assert.ok(g.isWon(progress, place.id));
+  }
+  assert.equal(g.claimWin(g.newProgress(), fight, place, seq()).reward, null); // not over
+});
+
+test('Tide rolls all dice again without using rerolls; Fate makes them all 6', () => {
+  const start = { ...withDice(1, [1, 2, 4], ['tide', 'fate']), rerolls: [0, 1, 2] };
+  const tide = g.usePotion(start, 'tide', {}, faces(5, 5, 3));
+  assert.deepEqual(tide.dice, [5, 5, 3]);
+  assert.deepEqual(tide.rerolls, [0, 1, 2]);
+  assert.deepEqual(g.usePotion(start, 'fate').dice, [6, 6, 6]);
+});
+
+test('Mirror returns what the Shadow takes from you', () => {
+  let fight = g.usePotion(withDice(2, [1, 2, 4], ['mirror', 'mirror']), 'mirror');
+  assert.equal(g.usePotion(fight, 'mirror'), fight);
+  fight = g.attack(fight, faces(4, 3, 1, 2, 4));
+  assert.equal(fight.health, 13);
+  assert.equal(fight.shadowHealth, 55 - 4 - 7);
+  assert.equal(fight.last.mirrored, 7);
+  assert.ok(!fight.mirror);
+});
+
+test('Stone goes first, leaving Haze and Mirror for the next hit that lands', () => {
+  let fight = withDice(2, [1, 2, 4], ['stone', 'haze', 'mirror']);
+  for (const potion of ['stone', 'haze', 'mirror']) fight = g.usePotion(fight, potion);
+  fight = g.attack(fight, faces(6, 6, 1, 2, 4));
+  assert.deepEqual([fight.health, fight.shadowHealth, fight.stone, fight.haze, fight.mirror], [20, 51, false, true, true]);
+  fight = g.attack(fight, faces(4, 3, 1, 2, 4));
+  assert.deepEqual([fight.health, fight.shadowHealth, fight.haze, fight.mirror], [17, 44, false, false]);
+  assert.equal(fight.last.mirrored, 3); // the halved amount
+});
+
+test('a Mirror kill wins, unless the same hit takes you down', () => {
+  const start = g.usePotion({ ...withDice(2, [1, 2, 4], ['mirror']), shadowHealth: 11 }, 'mirror');
+  const won = g.attack(start, faces(4, 3)); // no new dice
+  assert.equal(won.over, 'win');
+  assert.equal(won.shadowHealth, 0);
+  assert.equal(g.claimWin(g.newProgress(), won, { id: idAt(2), category: 'food' }, seq(0.9)).reward.xp, 20);
+  const lost = g.attack({ ...start, health: 7 }, faces(4, 3));
+  assert.equal(lost.over, 'lose');
+});
+
+test('Twin doubles one attack', () => {
+  let fight = g.usePotion(withDice(3, [5, 5, 1], ['twin', 'twin']), 'twin');
+  assert.equal(g.usePotion(fight, 'twin'), fight);
+  assert.equal(g.attackDamage(fight), 20);
+  fight = g.attack(fight, faces(1, 1, 5, 5, 1));
+  assert.equal(fight.last.dealt, 20);
+  assert.equal(fight.shadowHealth, 60);
+  assert.equal(g.attackDamage(fight), 10);
+  assert.ok(!fight.twin);
+});
+
+test('Titan adds max health and health for this fight', () => {
+  const fight = g.usePotion({ ...withDice(1, [1, 2, 4], ['titan']), health: 4 }, 'titan');
+  assert.deepEqual([fight.health, fight.maxHealth], [14, 30]);
+});
+
 test('at most 3 potions, limited by what is owned', () => {
-  const progress = { ...g.newProgress(), potions: { fire: 1, wind: 5, stone: 0 } };
+  const progress = { ...g.newProgress(), potions: counts({ fire: 1, wind: 5 }) };
   let picks = g.addPick(progress, [], 'fire');
   assert.equal(g.addPick(progress, picks, 'fire'), picks);
   assert.equal(g.addPick(progress, picks, 'stone'), picks);
@@ -192,7 +313,7 @@ test('at most 3 potions, limited by what is owned', () => {
 });
 
 test('spending a potion', () => {
-  const progress = { ...g.newProgress(), potions: { fire: 1, wind: 0, stone: 0 } };
+  const progress = { ...g.newProgress(), potions: counts({ fire: 1 }) };
   assert.equal(g.spendPotion(progress, 'fire').potions.fire, 0);
   assert.equal(g.spendPotion(progress, 'wind'), progress);
 });
@@ -200,9 +321,19 @@ test('spending a potion', () => {
 test('saved progress is restored, and junk gives a new game', () => {
   const progress = { ...stocked(), won: { 5: true } };
   assert.deepEqual(g.restoreProgress(JSON.parse(JSON.stringify(progress))), progress);
-  for (const junk of [null, 'x', 3, [], { ingredients: { herb: -1 }, potions: { fire: '2' }, won: null, xp: -5 }]) {
+  for (const junk of [null, 'x', 3, [], { potions: { fire: '2' }, won: null, xp: -5 }]) {
     assert.deepEqual(g.restoreProgress(junk), g.newProgress());
   }
+});
+
+test('an old save keeps what it has and gets no starting herbs', () => {
+  const old = { ingredients: { herb: 0, water: 4, stone: 0, ink: 1 }, pieces: { wind: 3, stone: 1 }, potions: { fire: 2, wind: 1, stone: 0 }, won: { 5: true }, xp: 40 };
+  const progress = g.restoreProgress(old);
+  assert.deepEqual(progress.ingredients, old.ingredients);
+  assert.deepEqual(progress.potions, counts({ fire: 2, wind: 1 }));
+  assert.deepEqual(progress.pieces, counts({ wind: 2, stone: 1 }));
+  assert.deepEqual([progress.won, progress.xp], [old.won, 40]);
+  assert.equal(g.restoreProgress({ ingredients: {} }).ingredients.herb, 0);
 });
 
 test('player level from total xp, up to the cap', () => {

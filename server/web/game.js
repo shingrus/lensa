@@ -12,20 +12,39 @@ export const DICE = 3;
 export const REROLLS = 2;
 export const MULTIPLIERS = { pair: 1, straight: 2, three: 3 };
 export const MAX_POTIONS = 3; // brought into one fight
-export const PIECES_NEEDED = 3;
 export const PIECE_CHANCE = 0.5;
+export const PIECE_DROP_WINDOW = 3; // a piece is for one of the first this many unfinished recipes
+export const STARTER_HERBS = 2; // a new game can brew a Tonic at once
+export const TONIC_HEAL = 6;
+export const EMBER_DAMAGE = 8;
+export const THUNDER_DAMAGE = 20;
+export const WIND_REROLLS = 1;
+export const TITAN_HEALTH = 10;
 export const XP_PER_WIN = { 1: 10, 2: 20, 3: 40 }; // by Shadow level
 export const XP_PER_LEVEL = 30; // going from player level n to n+1 costs n times this
 export const HEALTH_PER_LEVEL = 2;
 export const MAX_LEVEL = 10;
 export const INGREDIENTS = { herb: 'Herb', water: 'Water', stone: 'Stone dust', ink: 'Old ink' };
 export const CATEGORY_INGREDIENT = { nature: 'herb', food: 'water', landmark: 'stone', culture: 'ink' };
-export const POTIONS = {
-  fire: { name: 'Fire', needs: ['herb', 'ink'], effect: 'Set one die to any number' },
-  wind: { name: 'Wind', needs: ['herb', 'water'], effect: '1 extra reroll for each die this turn' },
-  stone: { name: 'Stone', needs: ['stone', 'water'], effect: "Block the Shadow's next hit" },
+// In book order. `needs` is how many of each ingredient, `pieces` how many recipe pieces (0 = known).
+const recipe = (name, icon, needs, pieces, effect) => ({ name, icon, needs, pieces, effect });
+export const RECIPES = {
+  tonic: recipe('Tonic', '🧪', { herb: 2 }, 0, `Restore ${TONIC_HEAL} health`),
+  fire: recipe('Fire', '🔥', { herb: 1, ink: 1 }, 0, 'Set one die to any number'),
+  haze: recipe('Haze', '🌫️', { stone: 2 }, 1, "Halve the Shadow's next hit, rounded down"),
+  ember: recipe('Ember', '☄️', { ink: 2 }, 1, `${EMBER_DAMAGE} damage to the Shadow at once`),
+  wind: recipe('Wind', '🌬️', { herb: 1, water: 1 }, 2, `${WIND_REROLLS} extra reroll for each die this turn`),
+  stone: recipe('Stone', '🛡️', { stone: 1, water: 1 }, 2, "Block the Shadow's next hit"),
+  tide: recipe('Tide', '🌊', { water: 2 }, 2, 'Roll all your dice again, without using rerolls'),
+  mirror: recipe('Mirror', '🪞', { water: 1, ink: 1 }, 2, 'The next hit also hurts the Shadow as much as you'),
+  twin: recipe('Twin', '👯', { ink: 1, stone: 1 }, 3, 'Your next attack does double damage'),
+  elixir: recipe('Elixir', '💖', { herb: 2, water: 1 }, 3, 'Restore all health'),
+  thunder: recipe('Thunder', '⚡', { ink: 2, stone: 1 }, 3, `${THUNDER_DAMAGE} damage to the Shadow at once`),
+  titan: recipe('Titan', '🗿', { stone: 2, herb: 1 }, 3, `+${TITAN_HEALTH} max health and health for this fight`),
+  fate: recipe('Fate', '🎲', { herb: 1, water: 1, stone: 1, ink: 1 }, 4, 'All your dice become 6'),
 };
-export const LOCKED_RECIPES = ['wind', 'stone']; // Fire is known from the start
+// Potions that stay on until something happens; a second can't be used meanwhile.
+export const LASTING = ['stone', 'haze', 'mirror', 'twin'];
 
 // --- places ---
 
@@ -115,9 +134,11 @@ export function newFight(level, potions = [], rng = Math.random, playerHealth = 
     dice: roll(rng),
     rerolls: fullRerolls(), // left for each die this turn
     potions: potions.slice(0, MAX_POTIONS),
-    blocking: false,
+    ...Object.fromEntries(LASTING.map(key => [key, false])),
     over: null, // 'win' or 'lose'
-    last: null, // { dealt, taken, blocked, shadowDice, plus }; no Shadow dice on a win
+    // { dealt, taken, blocked, shadowDice, plus }, plus `halved` and `mirrored` when Haze or Mirror acted.
+    // No Shadow dice when your own blow or potion won.
+    last: null,
   };
 }
 
@@ -131,42 +152,81 @@ export function reroll(fight, index, rng = Math.random) {
   };
 }
 
-// Fire needs { index, value }. The caller takes the potion out of the inventory (spendPotion).
-export function usePotion(fight, potion, { index, value } = {}) {
-  const at = fight.potions.indexOf(potion);
-  if (fight.over || at < 0) return fight;
-  const potions = fight.potions.filter((_, i) => i !== at);
-  if (potion === 'fire') {
-    const ok = Number.isInteger(index) && index >= 0 && index < fight.dice.length && Number.isInteger(value) && value >= 1 && value <= 6;
-    return ok ? { ...fight, potions, dice: fight.dice.map((d, i) => i === index ? value : d) } : fight;
-  }
-  if (potion === 'wind') return { ...fight, potions, rerolls: fight.rerolls.map(n => n + 1) };
-  if (potion === 'stone') return fight.blocking ? fight : { ...fight, potions, blocking: true };
-  return fight;
+export function canUse(fight, potion) {
+  if (fight.over || !fight.potions.includes(potion)) return false;
+  if (potion === 'tonic' || potion === 'elixir') return fight.health < fight.maxHealth;
+  return !(LASTING.includes(potion) && fight[potion]);
 }
+
+const wonAtOnce = dealt => ({ dealt, taken: 0, blocked: false, shadowDice: [], plus: 0 });
+
+function harm(fight, damage) {
+  const shadowHealth = Math.max(0, fight.shadowHealth - damage);
+  return shadowHealth ? { ...fight, shadowHealth } : { ...fight, shadowHealth, over: 'win', last: wonAtOnce(damage) };
+}
+
+// The fight after each potion, not yet taken out of it.
+const EFFECTS = {
+  tonic: f => ({ ...f, health: Math.min(f.maxHealth, f.health + TONIC_HEAL) }),
+  elixir: f => ({ ...f, health: f.maxHealth }),
+  fire: (f, { index, value }) => {
+    const ok = Number.isInteger(index) && index >= 0 && index < f.dice.length && Number.isInteger(value) && value >= 1 && value <= 6;
+    return ok ? { ...f, dice: f.dice.map((d, i) => i === index ? value : d) } : null;
+  },
+  ember: f => harm(f, EMBER_DAMAGE),
+  thunder: f => harm(f, THUNDER_DAMAGE),
+  wind: f => ({ ...f, rerolls: f.rerolls.map(n => n + WIND_REROLLS) }),
+  tide: (f, _, rng) => ({ ...f, dice: roll(rng) }),
+  titan: f => ({ ...f, health: f.health + TITAN_HEALTH, maxHealth: f.maxHealth + TITAN_HEALTH }),
+  fate: f => ({ ...f, dice: Array(DICE).fill(6) }),
+  ...Object.fromEntries(LASTING.map(key => [key, f => ({ ...f, [key]: true })])),
+};
+
+// Fire needs { index, value }. The caller takes the potion out of the inventory (spendPotion).
+export function usePotion(fight, potion, options = {}, rng = Math.random) {
+  if (!canUse(fight, potion)) return fight;
+  const next = EFFECTS[potion](fight, options, rng);
+  if (!next) return fight;
+  const at = fight.potions.indexOf(potion);
+  return { ...next, potions: fight.potions.filter((_, i) => i !== at) };
+}
+
+export const attackDamage = fight => score(fight.dice).damage * (fight.twin ? 2 : 1);
 
 export function attack(fight, rng = Math.random) {
   if (fight.over) return fight;
-  const dealt = score(fight.dice).damage;
-  const shadowHealth = Math.max(0, fight.shadowHealth - dealt);
-  if (!shadowHealth) return { ...fight, shadowHealth, over: 'win', last: { dealt, taken: 0, blocked: false, shadowDice: [], plus: 0 } };
+  const dealt = attackDamage(fight);
+  const afterBlow = Math.max(0, fight.shadowHealth - dealt);
+  if (!afterBlow) return { ...fight, twin: false, shadowHealth: 0, over: 'win', last: wonAtOnce(dealt) };
   const { dice, plus } = LEVELS[fight.level];
   const shadowDice = roll(rng, dice); // rolled before the player's new dice
-  const blocked = fight.blocking;
-  const taken = blocked ? 0 : sum(shadowDice) + plus;
+  const hit = sum(shadowDice) + plus;
+  // Stone takes the whole hit, so Haze and Mirror wait for one that lands.
+  const blocked = fight.stone;
+  const halved = !blocked && fight.haze;
+  const taken = blocked ? 0 : halved ? Math.floor(hit / 2) : hit;
+  const mirrored = !blocked && fight.mirror ? taken : 0;
   const health = Math.max(0, fight.health - taken);
-  const next = { ...fight, shadowHealth, health, blocking: false, last: { dealt, taken, blocked, shadowDice, plus } };
-  if (!health) return { ...next, over: 'lose' };
+  const shadowHealth = Math.max(0, afterBlow - mirrored);
+  const next = {
+    ...fight, shadowHealth, health, twin: false,
+    stone: false, haze: blocked && fight.haze, mirror: blocked && fight.mirror,
+    last: { dealt, taken, blocked, shadowDice, plus, ...(halved && { halved }), ...(mirrored && { mirrored }) },
+  };
+  if (!health) return { ...next, over: 'lose' }; // even if Mirror would have finished the Shadow
+  if (!shadowHealth) return { ...next, over: 'win' };
   return { ...next, dice: roll(rng), rerolls: fullRerolls() };
 }
 
 // --- progress ---
 
+const zeros = keys => Object.fromEntries(keys.map(key => [key, 0]));
+
 export function newProgress() {
   return {
-    ingredients: { herb: 0, water: 0, stone: 0, ink: 0 },
-    pieces: { wind: 0, stone: 0 },
-    potions: { fire: 0, wind: 0, stone: 0 },
+    ingredients: { ...zeros(Object.keys(INGREDIENTS)), herb: STARTER_HERBS },
+    pieces: zeros(Object.keys(RECIPES)),
+    potions: zeros(Object.keys(RECIPES)),
     won: {}, // place id -> true
     xp: 0,
   };
@@ -175,10 +235,12 @@ export function newProgress() {
 // Rebuilds progress from saved data, dropping anything that doesn't fit.
 export function restoreProgress(data) {
   const progress = newProgress();
+  // The starting herbs are for new games only, not for a save that has used them up or has none.
+  if (typeof data?.ingredients === 'object' && data.ingredients) progress.ingredients.herb = 0;
   for (const group of ['ingredients', 'pieces', 'potions']) {
     for (const key of Object.keys(progress[group])) {
       const n = data?.[group]?.[key];
-      if (Number.isInteger(n) && n > 0) progress[group][key] = group === 'pieces' ? Math.min(n, PIECES_NEEDED) : n;
+      if (Number.isInteger(n) && n > 0) progress[group][key] = group === 'pieces' ? Math.min(n, RECIPES[key].pieces) : n;
     }
   }
   for (const [id, won] of Object.entries(data?.won ?? {})) if (won === true) progress.won[id] = true;
@@ -195,15 +257,20 @@ export function canFight(progress, place, playerPos) {
   return !isWon(progress, place.id) && !!playerPos && distanceM(playerPos, [place.lon, place.lat]) <= ACTION_RADIUS_M;
 }
 
-export const knowsRecipe = (progress, potion) => !LOCKED_RECIPES.includes(potion) || progress.pieces[potion] >= PIECES_NEEDED;
+export const knowsRecipe = (progress, potion) => progress.pieces[potion] >= RECIPES[potion].pieces;
+
+// The recipes a piece can drop for now.
+export const searching = progress => Object.keys(RECIPES).filter(r => !knowsRecipe(progress, r)).slice(0, PIECE_DROP_WINDOW);
 
 export const canBrew = (progress, potion) =>
-  knowsRecipe(progress, potion) && POTIONS[potion].needs.every(i => progress.ingredients[i] > 0);
+  knowsRecipe(progress, potion) && Object.entries(RECIPES[potion].needs).every(([i, n]) => progress.ingredients[i] >= n);
+
+export const canBrewAny = progress => Object.keys(RECIPES).some(potion => canBrew(progress, potion));
 
 export function brew(progress, potion) {
   if (!canBrew(progress, potion)) return progress;
   const ingredients = { ...progress.ingredients };
-  for (const i of POTIONS[potion].needs) ingredients[i]--;
+  for (const [i, n] of Object.entries(RECIPES[potion].needs)) ingredients[i] -= n;
   return { ...progress, ingredients, potions: { ...progress.potions, [potion]: progress.potions[potion] + 1 } };
 }
 
@@ -231,11 +298,16 @@ export function applyWin(progress, place, rng = Math.random) {
   };
   const { level } = playerLevel(next.xp);
   const reward = { ingredient, piece: null, newRecipe: null, xp, newLevel: level > playerLevel(progress.xp).level ? level : null };
-  const unfinished = LOCKED_RECIPES.filter(r => !knowsRecipe(progress, r));
+  const unfinished = searching(progress);
   if (unfinished.length && rng() < PIECE_CHANCE) {
     reward.piece = pick(unfinished, rng);
     next.pieces = { ...progress.pieces, [reward.piece]: progress.pieces[reward.piece] + 1 };
     if (knowsRecipe(next, reward.piece)) reward.newRecipe = reward.piece;
   }
   return { progress: next, reward };
+}
+
+// Rewards a fight that has just been won, whether by an attack, a potion or Mirror.
+export function claimWin(progress, fight, place, rng = Math.random) {
+  return fight.over === 'win' ? applyWin(progress, place, rng) : { progress, reward: null };
 }

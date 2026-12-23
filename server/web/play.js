@@ -30,6 +30,11 @@ const rewardText = place => {
   return i ? game.INGREDIENTS[i] : 'Random ingredient';
 };
 
+// Ingredients such as "Herb ×2 + Water".
+const needsText = key => Object.entries(game.RECIPES[key].needs)
+  .map(([i, n]) => game.INGREDIENTS[i] + (n > 1 ? ` ×${n}` : '')).join(' + ');
+const title = key => `${game.RECIPES[key].icon} ${game.RECIPES[key].name}`;
+
 const { pair, straight, three } = game.MULTIPLIERS;
 const comboHint = `Pair ×${pair} · Straight ×${straight} · Three of a kind ×${three}`;
 const fraction = ({ into, needed }) => needed ? into / needed : 1;
@@ -157,14 +162,23 @@ function pop(die) {
 // getPlayer returns [lon, lat] or null; onWonChange redraws the map.
 export function initPlay({ getPlayer, onWonChange }) {
   let progress = load();
-  let sheet = null; // { type: 'card', place } or { type: 'base' }
+  let sheet = null; // { type: 'card', place } or { type: 'base', tab: 'brew' | 'book' }
   let battle = null; // { place, step: 'pick' | 'fight', picks, fight, fire, message, reward, view }
   let lastDistance = ''; // as shown on the open card
 
   function save(next) {
     progress = next;
     try { localStorage.setItem(KEY, JSON.stringify(progress)); } catch { /* play on without saving */ }
+    renderDot();
   }
+
+  // A dot on the Base button while something can be brewed.
+  function renderDot() {
+    const ready = game.canBrewAny(progress);
+    $('base-btn').classList.toggle('ready', ready);
+    $('base-btn').setAttribute('aria-label', ready ? 'Base, something can be brewed' : 'Base');
+  }
+  renderDot();
 
   const renderLevel = () => $('level').replaceChildren(levelBar(progress.xp));
   renderLevel();
@@ -198,19 +212,24 @@ export function initPlay({ getPlayer, onWonChange }) {
     ];
   }
 
-  function baseView() {
+  function brewView() {
+    const known = Object.keys(game.RECIPES).filter(key => game.knowsRecipe(progress, key))
+      .sort((a, b) => game.canBrew(progress, b) - game.canBrew(progress, a));
     return [
-      header('Base'),
       h('h3', {}, 'Ingredients'),
       h('ul', { class: 'counts' }, Object.entries(game.INGREDIENTS).map(([key, name]) => h('li', {}, name, h('b', {}, String(progress.ingredients[key]))))),
-      h('h3', {}, 'Potions and recipes'),
-      Object.entries(game.POTIONS).map(([key, potion]) => h('div', { class: 'potion' },
-        h('div', {},
-          h('b', {}, `${potion.name} × ${progress.potions[key]}`),
-          h('div', { class: 'msg' }, potion.effect),
-          h('div', { class: 'msg' }, potion.needs.map(i => game.INGREDIENTS[i]).join(' + ')),
-          h('div', { class: 'msg' }, game.knowsRecipe(progress, key) ? 'Recipe known' : `Recipe ${progress.pieces[key]}/${game.PIECES_NEEDED}`)),
-        button('Brew', () => { save(game.brew(progress, key)); renderSheet(); }, { disabled: !game.canBrew(progress, key), 'aria-label': `Brew ${potion.name}` }))),
+      h('h3', {}, 'Potions'),
+      known.map(key => {
+        const { name, needs, effect } = game.RECIPES[key];
+        return h('div', { class: 'potion' },
+          h('div', {},
+            h('b', {}, `${title(key)} × ${progress.potions[key]}`),
+            h('div', { class: 'msg' }, effect),
+            h('div', { class: 'needs' }, Object.entries(needs).map(([i, n]) =>
+              h('span', { class: progress.ingredients[i] < n ? 'short' : false }, `${game.INGREDIENTS[i]} ${progress.ingredients[i]}/${n}`)))),
+          button('Brew', () => { save(game.brew(progress, key)); renderSheet(); },
+            { disabled: !game.canBrew(progress, key), 'aria-label': `Brew ${name}`, 'data-key': `brew-${key}` }));
+      }),
       button('Reset progress', () => {
         if (!window.confirm('Reset all progress? Wins, ingredients, recipe pieces and potions will be lost.')) return;
         save(game.newProgress());
@@ -221,12 +240,49 @@ export function initPlay({ getPlayer, onWonChange }) {
     ];
   }
 
+  function bookPage(key, wanted) {
+    const { effect, pieces } = game.RECIPES[key];
+    const known = game.knowsRecipe(progress, key);
+    const found = progress.pieces[key];
+    return h('li', { class: known ? 'page' : 'page unknown' },
+      h('div', { class: 'page-head' }, h('b', {}, known || found ? title(key) : '???'), wanted ? h('span', { class: 'tag' }, 'Searching') : null),
+      h('div', { class: 'msg' }, known ? needsText(key) : found ? 'Ingredients: ???' : null),
+      h('div', { class: 'msg' }, known ? effect : found ? 'Effect: ???' : null),
+      known ? null : h('div', { class: 'msg' }, `${found}/${pieces} ${pieces === 1 ? 'piece' : 'pieces'}`));
+  }
+
+  function bookView() {
+    const keys = Object.keys(game.RECIPES);
+    const known = keys.filter(key => game.knowsRecipe(progress, key)).length;
+    const wanted = game.searching(progress);
+    return [
+      h('h3', {}, `${known} of ${keys.length} discovered`),
+      h('div', { class: 'track', 'aria-hidden': 'true' }, h('div', { class: 'fill', style: `width:${known / keys.length * 100}%` })),
+      h('ol', { class: 'book' }, keys.map(key => bookPage(key, wanted.includes(key)))),
+    ];
+  }
+
+  function baseView() {
+    const tab = (id, label) => button(label, () => {
+      sheet.tab = id;
+      renderSheet();
+      $('sheet').scrollTop = 0;
+    }, { class: sheet.tab === id ? 'tab' : 'tab ghost', 'aria-pressed': String(sheet.tab === id), 'data-key': `tab-${id}` });
+    return [
+      header('Base'),
+      h('div', { class: 'tabs' }, tab('brew', 'Brew'), tab('book', 'Recipe book')),
+      sheet.tab === 'book' ? bookView() : brewView(),
+    ].flat();
+  }
+
   function renderSheet() {
     const el = $('sheet');
+    const focused = el.contains(document.activeElement) && document.activeElement.dataset.key;
     el.hidden = !sheet;
     if (sheet?.type === 'card') lastDistance = distanceText(sheet.place);
     if (!sheet) return el.replaceChildren();
-    el.replaceChildren(...(sheet.type === 'card' ? cardView(sheet.place) : baseView()).flat());
+    el.replaceChildren(...(sheet.type === 'card' ? cardView(sheet.place) : baseView()).flat(2).filter(Boolean));
+    if (focused) el.querySelector(`[data-key="${focused}"]`)?.focus({ preventScroll: true });
   }
   function closeSheet() { sheet = null; renderSheet(); }
 
@@ -265,20 +321,22 @@ export function initPlay({ getPlayer, onWonChange }) {
   }
 
   function pickView() {
-    const owned = Object.entries(game.POTIONS).filter(([key]) => progress.potions[key] > 0);
+    const owned = Object.keys(game.RECIPES).filter(key => progress.potions[key] > 0);
     return [
       h('h2', {}, 'Bring potions'),
       h('div', { class: 'msg' }, `Up to ${game.MAX_POTIONS}. One is only gone when you use it.`),
-      owned.map(([key, potion]) => {
+      h('div', { class: 'pick-list' }, owned.map(key => {
+        const { name, effect } = game.RECIPES[key];
         const chosen = battle.picks.filter(p => p === key).length;
         return h('div', { class: 'potion' },
-          h('div', {}, h('b', {}, `${potion.name} (${progress.potions[key]} owned)`), h('div', { class: 'msg' }, potion.effect)),
+          h('div', {}, h('b', {}, `${title(key)} (${progress.potions[key]} owned)`), h('div', { class: 'msg' }, effect)),
           h('div', { class: 'stepper' },
-            button('−', () => { battle.picks.splice(battle.picks.indexOf(key), 1); renderBattle(); }, { class: 'ghost', disabled: !chosen, 'aria-label': `Bring one ${potion.name} less` }),
+            button('−', () => { battle.picks.splice(battle.picks.indexOf(key), 1); renderBattle(); },
+              { class: 'ghost', disabled: !chosen, 'aria-label': `Bring one ${name} less`, 'data-key': `less-${key}` }),
             h('b', {}, String(chosen)),
             button('+', () => { battle.picks = game.addPick(progress, battle.picks, key); renderBattle(); },
-              { class: 'ghost', disabled: game.addPick(progress, battle.picks, key) === battle.picks, 'aria-label': `Bring one more ${potion.name}` })));
-      }),
+              { class: 'ghost', disabled: game.addPick(progress, battle.picks, key) === battle.picks, 'aria-label': `Bring one more ${name}`, 'data-key': `more-${key}` })));
+      })),
       button('Start fight', () => { beginFight(); renderBattle(); }, { class: 'wide' }),
       button('Cancel', endBattle, { class: 'ghost wide' }),
     ];
@@ -290,13 +348,44 @@ export function initPlay({ getPlayer, onWonChange }) {
       h('div', { class: 'track' }, h('div', { class: 'fill', style: `width:${value / max * 100}%` })));
   }
 
+  function claimWin() {
+    const result = game.claimWin(progress, battle.fight, battle.place);
+    if (!result.reward) return;
+    battle.reward = result.reward;
+    save(result.progress);
+    renderLevel();
+    onWonChange();
+  }
+
   // Applies a potion and, if the rules accept it, takes it out of the inventory right away.
-  function drink(key, options, message) {
-    const next = game.usePotion(battle.fight, key, options);
-    if (next === battle.fight) return;
-    battle.fight = next;
-    battle.message = message;
+  function drink(key, options) {
+    const before = battle.fight;
+    const fight = game.usePotion(before, key, options);
+    if (fight === before) return;
+    const dealt = before.shadowHealth - fight.shadowHealth;
+    const { name } = game.RECIPES[key];
+    battle.fight = fight;
+    battle.message = {
+      tonic: `${name}: +${fight.health - before.health} health.`,
+      elixir: `${name}: health restored.`,
+      titan: `${name}: +${game.TITAN_HEALTH} max health and health.`,
+      fire: `${name}: die set to ${options.value}.`,
+      ember: `${name} hit for ${dealt}.`,
+      thunder: `${name} hit for ${dealt}.`,
+      wind: `${name}: ${game.WIND_REROLLS} extra reroll for each die this turn.`,
+      tide: `${name}: all dice rolled again.`,
+      fate: `${name}: all dice are 6.`,
+      stone: `${name}: the next hit will be blocked.`,
+      haze: `${name}: the next hit will be halved.`,
+      mirror: `${name}: the next hit will be returned.`,
+      twin: `${name}: your next attack does double damage.`,
+    }[key];
     save(game.spendPotion(progress, key));
+    claimWin();
+    // Before the redraw, so each die still shows its old number when it jumps.
+    if (key === 'tide' || key === 'fate') battle.view.dice.forEach(jump);
+    renderBattle();
+    if (dealt) react(fight.over ? $('battle-card').querySelector('.foe-body') : battle.view.body, { dealt, taken: 0 });
   }
 
   function tapDie(i) {
@@ -314,19 +403,14 @@ export function initPlay({ getPlayer, onWonChange }) {
 
   function doAttack() {
     const fight = game.attack(battle.fight);
-    const { dealt, taken, blocked } = fight.last;
+    const { dealt, taken, blocked, halved, mirrored, shadowDice } = fight.last;
     const name = shadowName(battle.place);
     battle.fight = fight;
     battle.fire = null;
-    battle.message = `You hit for ${dealt}.` + (fight.over === 'win' ? ''
-      : ` ${name} rolled ${rollText(fight.last)}` + (blocked ? '. Stone blocked it.' : ` and hit for ${taken}.`));
-    if (fight.over === 'win') {
-      const result = game.applyWin(progress, battle.place);
-      battle.reward = result.reward;
-      save(result.progress);
-      renderLevel();
-      onWonChange();
-    }
+    battle.message = `You hit for ${dealt}.` + (!shadowDice.length ? ''
+      : ` ${name} rolled ${rollText(fight.last)}` + (blocked ? '. Stone blocked it.' : halved ? `, halved to ${taken}.` : ` and hit for ${taken}.`)) +
+      (mirrored ? ` Mirror returned ${mirrored}.` : '');
+    claimWin();
     renderBattle();
     if (fight.over === 'lose') react($('battle-card').querySelector('.foe-body'), { dealt: 0, taken });
     if (fight.over) return;
@@ -337,12 +421,14 @@ export function initPlay({ getPlayer, onWonChange }) {
   }
 
   function potionButton(key, i) {
-    const { name } = game.POTIONS[key];
-    return button(`${name} potion`, () => {
-      if (key === 'fire') battle.fire = { die: null };
-      else drink(key, {}, key === 'wind' ? 'Wind: one extra reroll for each die this turn.' : 'Stone: the next hit will be blocked.');
-      renderBattle();
-    }, { class: 'ghost', disabled: !!battle.fire || (key === 'stone' && battle.fight.blocking), 'data-key': `potion-${i}` });
+    const { effect } = game.RECIPES[key];
+    return h('div', {},
+      button(title(key), () => {
+        if (key !== 'fire') return drink(key, {});
+        battle.fire = { die: null };
+        renderBattle();
+      }, { class: 'ghost', disabled: !game.canUse(battle.fight, key), 'data-key': `potion-${i}`, 'aria-describedby': `effect-${i}` }),
+      h('small', { id: `effect-${i}` }, effect));
   }
 
   function fireView() {
@@ -350,9 +436,8 @@ export function initPlay({ getPlayer, onWonChange }) {
     return h('div', { class: 'fire' },
       h('div', {}, die === null ? 'Fire: tap a die to change.' : 'Fire: choose its new number.'),
       die === null ? null : h('div', { class: 'numbers' }, [1, 2, 3, 4, 5, 6].map(value => button(String(value), () => {
-        drink('fire', { index: die, value }, `Fire: die set to ${value}.`);
         battle.fire = null;
-        renderBattle();
+        drink('fire', { index: die, value });
         pop(battle.view.dice[die]);
       }, { class: 'ghost' }))),
       button('Cancel', () => { battle.fire = null; renderBattle(); }, { class: 'ghost wide' }));
@@ -362,7 +447,9 @@ export function initPlay({ getPlayer, onWonChange }) {
   // their animations. The rest is rebuilt.
   function renderFight() {
     const { fight, fire, place } = battle;
-    const { name, damage } = game.score(fight.dice);
+    const { name } = game.score(fight.dice);
+    const damage = game.attackDamage(fight);
+    const active = game.LASTING.filter(key => fight[key]);
     const isNew = !battle.view;
     if (isNew) {
       const dice = fight.dice.map((_, i) => makeDie(() => tapDie(i)));
@@ -376,7 +463,7 @@ export function initPlay({ getPlayer, onWonChange }) {
     top.replaceChildren(...[
       bar(`${shadowName(place)} (hits for ${game.hitRange(fight.level)})`, fight.shadowHealth, game.LEVELS[fight.level].health, 'shadow'),
       bar('You', fight.health, fight.maxHealth, 'you'),
-      fight.blocking ? h('div', { class: 'block' }, "🛡 Stone will block the Shadow's next hit") : null,
+      active.length ? h('div', { class: 'active' }, `Active: ${active.map(title).join(' · ')}`) : null,
       h('div', { class: 'message', role: 'status' }, battle.message),
     ].filter(Boolean));
     dice.forEach((die, i) => {
@@ -392,7 +479,7 @@ export function initPlay({ getPlayer, onWonChange }) {
       h('div', { class: 'combos' }, comboHint),
       fire ? fireView() : [
         h('div', { class: 'actions' }, button(`Attack for ${damage}`, doAttack, { 'data-key': 'attack' })),
-        h('div', { class: 'actions' }, fight.potions.map(potionButton)),
+        h('div', { class: 'potions' }, fight.potions.map(potionButton)),
         button('Leave', endBattle, { class: 'ghost wide' }),
       ],
     ].flat());
@@ -418,8 +505,12 @@ export function initPlay({ getPlayer, onWonChange }) {
       reward ? [h('p', {}, h('b', {}, `+${reward.xp} XP`)), levelBar(progress.xp)] : null,
       reward?.newLevel ? h('p', { class: 'won' }, `Level ${reward.newLevel}! Max health is now ${game.maxHealth(reward.newLevel)}.`) : null,
       reward ? h('p', {}, `Ingredient: ${game.INGREDIENTS[reward.ingredient]}`) : null,
-      reward?.piece ? h('p', {}, `Recipe piece: ${game.POTIONS[reward.piece].name} (${progress.pieces[reward.piece]}/${game.PIECES_NEEDED})`) : null,
-      reward?.newRecipe ? h('p', { class: 'won' }, `New recipe: ${game.POTIONS[reward.newRecipe].name} potion!`) : null,
+      reward?.piece && !reward.newRecipe ? h('p', {},
+        `Recipe piece: ${game.RECIPES[reward.piece].name} (${progress.pieces[reward.piece]}/${game.RECIPES[reward.piece].pieces})`) : null,
+      reward?.newRecipe ? [
+        h('p', { class: 'won' }, `New recipe: ${game.RECIPES[reward.newRecipe].name}! ${game.RECIPES[reward.newRecipe].icon}`),
+        h('p', {}, `${needsText(reward.newRecipe)}: ${game.RECIPES[reward.newRecipe].effect}`),
+      ] : null,
       button('Close', endBattle, { class: 'wide' }),
     ];
   }
@@ -427,10 +518,15 @@ export function initPlay({ getPlayer, onWonChange }) {
   function renderBattle() {
     const card = $('battle-card');
     const focused = card.contains(document.activeElement) && document.activeElement.dataset.key;
-    if (battle.step === 'fight' && !battle.fight.over) renderFight();
-    else {
+    if (battle.step === 'fight' && !battle.fight.over) {
+      card.classList.remove('picking');
+      renderFight();
+    } else {
       battle.view = null;
+      const scrolled = card.querySelector('.pick-list')?.scrollTop;
+      card.classList.toggle('picking', battle.step === 'pick');
       card.replaceChildren(...(battle.step === 'pick' ? pickView() : overView()).flat(2).filter(Boolean));
+      if (scrolled) card.querySelector('.pick-list').scrollTop = scrolled;
       const gained = battle.step === 'fight' && battle.reward?.xp;
       if (gained) fillBar(card.querySelector('.level'), progress.xp - gained, progress.xp);
     }
@@ -438,7 +534,7 @@ export function initPlay({ getPlayer, onWonChange }) {
   }
 
   $('base-btn').onclick = () => {
-    sheet = sheet?.type === 'base' ? null : { type: 'base' };
+    sheet = sheet?.type === 'base' ? null : { type: 'base', tab: 'brew' };
     renderSheet();
   };
 

@@ -27,8 +27,8 @@ collect an ingredient, brew a potion, use it in a harder fight.
 
 - You start every fight with full health: 20 at player level 1.
 - Each turn, 3 dice are rolled. Tap a die to reroll it, up to twice per die per turn. Attack at any time.
-- If the Shadow survives your attack, it rolls its dice and hits back for their sum plus its bonus. A Stone
-  block takes no damage from the roll. At 0 health you lose, and you can try again at once.
+- If the Shadow survives your attack, it rolls its dice and hits back for their sum plus its bonus. Potions can
+  block, halve or return that hit. At 0 health you lose, and you can try again at once.
 
 | Roll | Damage |
 | --- | --- |
@@ -40,7 +40,9 @@ collect an ingredient, brew a potion, use it in a harder fight.
 ### Rewards
 
 - Every win gives XP and 1 ingredient.
-- Every win has a 50% chance to also give 1 piece of an unfinished recipe.
+- Every win has a 50% chance to also give 1 piece of a recipe, picked at random from the first 3 unfinished ones
+  in book order.
+- A new game, or one after Reset progress, starts with 2 Herb.
 
 | Place | Ingredient |
 | --- | --- |
@@ -55,11 +57,31 @@ collect an ingredient, brew a potion, use it in a harder fight.
 
 Bring up to 3 into a fight. The same potion can be brought more than once.
 
+In recipe book order:
+
 | Potion | Ingredients | Recipe | Effect |
 | --- | --- | --- | --- |
+| Tonic | 2 Herb | known from the start | restore 6 health, never above max |
 | Fire | Herb + Old ink | known from the start | set one die to any number |
-| Wind | Herb + Water | 3 pieces | 1 extra reroll for each die this turn |
-| Stone | Stone dust + Water | 3 pieces | block the Shadow's next hit |
+| Haze | 2 Stone dust | 1 piece | the Shadow's next hit is halved, rounded down |
+| Ember | 2 Old ink | 1 piece | 8 damage to the Shadow at once |
+| Wind | Herb + Water | 2 pieces | 1 extra reroll for each die this turn |
+| Stone | Stone dust + Water | 2 pieces | block the Shadow's next hit |
+| Tide | 2 Water | 2 pieces | roll all your dice again without using rerolls |
+| Mirror | Water + Old ink | 2 pieces | the Shadow's next hit also damages it by the amount you take |
+| Twin | Old ink + Stone dust | 3 pieces | your next attack does double damage |
+| Elixir | 2 Herb + Water | 3 pieces | restore all health |
+| Thunder | 2 Old ink + Stone dust | 3 pieces | 20 damage to the Shadow at once |
+| Titan | 2 Stone dust + Herb | 3 pieces | +10 max health and +10 health for this fight |
+| Fate | Herb + Water + Stone dust + Old ink | 4 pieces | all your dice become 6 |
+
+- Tonic and Elixir can't be used at full health.
+- Haze, Stone and Mirror last until the Shadow next hits, and Twin until your next attack. A second of the same
+  can't be used meanwhile.
+- On a hit, Stone goes first and blocks everything, so Haze and Mirror wait for the next hit. Otherwise Haze halves
+  it, you take it, then Mirror returns what you took.
+- You win if Ember, Thunder or Mirror bring the Shadow to 0, with the usual rewards. If the same hit brings you to 0,
+  you lose.
 
 A potion is gone when you use it, even if you lose, leave or refresh. Unused ones are kept.
 
@@ -77,7 +99,10 @@ A potion is gone when you use it, even if you lose, leave or refresh. Unused one
 | A pair of 1s does 2 damage, even next to a 6 | The simplest reading of the damage table |
 | The monster is drawn from the place's coordinates | Everyone sees the same one, with nothing to store |
 | The Shadow rolls dice | So its hits aren't always the same |
-| Only one Stone block at a time | Otherwise a second Stone would be wasted |
+| Only one of Stone, Haze, Mirror or Twin active at a time | Otherwise the second would be wasted |
+| Recipe pieces drop for the first 3 unfinished recipes in book order | Recipes arrive a few at a time, simple ones first, instead of 11 half-finished ones |
+| New games start with 2 Herb | A Tonic can be brewed before the first fight, so brewing is found early |
+| Wind and Stone need 2 pieces, down from 3 | With many more recipes to find, each comes sooner |
 | Real location by default, Test walk optional | Players should see where they really are. Test walk is for playing at a desk |
 | Progress is saved only in the browser | No server changes were wanted for the prototype. It doesn't follow you to another device and can be edited to cheat |
 | Sessions stay in Postgres, not Redis | One less service to run, and no speed problem to solve. Look again when there are live features or several servers |
@@ -92,6 +117,8 @@ players will win a bit less often.
 | 1 | about 100% | 100% | 100% |
 | 2 | 71% | 91% | 88% |
 | 3 | 28% | 56% | 50% |
+
+These numbers predate Tonic, Haze, Ember and the other newer potions, and don't cover them.
 
 Level 1 is almost impossible to lose, which is fine for learning but may get boring.
 

@@ -38,7 +38,20 @@ button:disabled { cursor: default; }
 .counts { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .counts li { display: flex; justify-content: space-between; background: #e6f3ea; border-radius: 10px; padding: 6px 10px; }
 .potion { display: flex; justify-content: space-between; align-items: center; gap: 8px; border-top: 1px solid #e6f3ea; padding: 8px 0; }
-.potion .msg { margin-top: 2px; }
+.potion .msg, .page .msg { margin-top: 2px; word-break: normal; }
+.tabs { display: flex; gap: 6px; }
+.tabs button { flex: 1; }
+.needs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; font-size: 12px; font-weight: 700; }
+.needs span { padding: 0 8px; border-radius: 8px; background: #e6f3ea; }
+.needs .short { background: #f1f1f1; color: #6b6b6b; }
+.book { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.page { border: 2px solid #cfe3d4; border-radius: 12px; padding: 8px 10px; }
+.page.unknown { border-style: dashed; background: #f3f4f4; color: #5f6b66; }
+.page .msg:empty { display: none; }
+.page-head { display: flex; justify-content: space-between; gap: 8px; }
+.tag { align-self: flex-start; padding: 0 8px; border-radius: 8px; background: #6b4fa0; color: #fff; font-size: 12px; font-weight: 700; }
+#base-btn.ready::after { content: ''; position: absolute; top: -2px; right: -2px; width: 12px; height: 12px;
+  border-radius: 50%; border: 2px solid #fff; background: #2fbf71; }
 .potion button { margin: 0; flex: none; }
 .stepper { display: flex; align-items: center; gap: 10px; }
 
@@ -54,7 +67,14 @@ button:disabled { cursor: default; }
 .level .bar-label { font-size: 12px; }
 .level .track { height: 8px; }
 .level .fill { background: var(--accent); }
-.block { margin-top: 8px; font-weight: 700; color: #4b5563; }
+.active { margin-top: 8px; font-weight: 700; font-size: 13px; color: #4b5563; }
+.potions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+.potions button { display: block; width: 100%; padding: 8px 4px; }
+.potions small { display: block; margin-top: 2px; text-align: center; font-size: 11px; line-height: 1.2; }
+/* The list of potions scrolls; Start fight stays below it. */
+.battle-card.picking { display: flex; flex-direction: column; }
+.picking > * { flex: none; }
+.picking > .pick-list { flex: 0 1 auto; min-height: 88px; overflow-y: auto; overscroll-behavior: contain; margin-top: 8px; }
 .message { margin: 8px 0; min-height: 1.4em; font-size: 14px; }
 .dice { display: grid; grid-template-columns: repeat(3, 80px); justify-content: center; gap: 16px; }
 button.die { position: relative; min-width: 0; aspect-ratio: 1; margin: 0; padding: 0; background: none; color: var(--ink); }
@@ -81,4 +101,8 @@ button.die { position: relative; min-width: 0; aspect-ratio: 1; margin: 0; paddi
 @keyframes bob { 50% { transform: translateY(-5px); } }
 .shadow-dice { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px; }
 .shadow-die { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 7px; background: #2d2540; color: #fff; font-weight: 800; font-size: 18px; }
+@media (max-height: 700px) {
+  .foe { grid-template-columns: 1fr 90px 1fr; }
+  .foe-body { height: 90px; }
+}
 @media (prefers-reduced-motion: reduce) { .foe-body .monster:not(.defeated) { animation: none; } }

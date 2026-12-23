@@ -53,13 +53,15 @@ Open http://localhost:3000. No sign-in is needed, and progress is saved in the b
    Shadow survives, it rolls its own dice and hits back.
 3. **Collect.** A win lights the place on the map and gives XP, an ingredient, and sometimes a recipe piece. XP raises
    your level (up to 10), and each level adds 2 max health.
-4. **Brew.** Open **Base** to brew potions. The Fire recipe is known; Wind and Stone need 3 pieces each.
+4. **Brew.** Open **Base**. **Brew** lists the potions you know how to make, and a dot on the button means one can be
+   made now. You start with 2 Herb, enough for a Tonic. **Recipe book** has all 13 recipes: Tonic and Fire are known,
+   the others are found a piece at a time.
 5. **Use them.** Bring up to 3 potions into a harder fight. A used potion is gone, even if you lose.
 
 **Reset progress** is at the bottom of Base.
 
 The rules are in `server/web/game.js`, and the numbers to tune (health, Shadow dice, level shares, damage multipliers,
-reach, recipe chance, potion ingredients, XP and levels) are the constants at its top. Test them from `server/` with
+reach, recipe chance, potion effects, the recipe table, XP and levels) are the constants at its top. Test them from `server/` with
 `node --test web/game.test.mjs`. The monsters and their names are in `server/web/monster.js`.
 
 ## Deploy
