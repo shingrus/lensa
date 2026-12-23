@@ -50,10 +50,11 @@ const playerPos = () => player ? player.getLngLat().toArray() : null;
 let pois = new Map(); // id -> place, as last loaded
 function drawPois() {
   map.getSource('pois')?.setData({ type: 'FeatureCollection', features: [...pois.values()].map(p => (
-    { type: 'Feature', properties: { ...p, won: play.isWon(p.id) }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } })) });
+    { type: 'Feature', properties: { ...p, light: play.light(p.id) }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } })) });
 }
 
-const play = initPlay({ getPlayer: playerPos, onWonChange: drawPois });
+const collected = t => { $('collected').textContent = t; $('collected').hidden = false; };
+const play = initPlay({ getPlayer: playerPos, getPlaces: () => pois.values(), onLightChange: drawPois, onCollect: collected });
 if (testWalk) setPlayer(walkPos, 'walk');
 
 map.on('load', () => {
@@ -63,11 +64,12 @@ map.on('load', () => {
 
   map.addSource('pois', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
   const color = ['match', ['get', 'category'], ...Object.entries(COLORS).flat(), '#999'];
-  const won = ['==', ['get', 'won'], true];
-  // Places you have won glow gold; the others are a little dimmed.
-  map.addLayer({ id: 'poi-glow', type: 'circle', source: 'pois', filter: won, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 9, 18, 34], 'circle-color': '#ffd000', 'circle-blur': 0.6, 'circle-opacity': 0.95, 'circle-pitch-alignment': 'map' } });
+  const lit = ['>', ['get', 'light'], 0];
+  // Lit places glow gold, more the higher their light, up to level 10; the others are a little dimmed.
+  const glow = (size, perLevel) => ['+', size, ['*', ['min', ['get', 'light'], 10], perLevel]];
+  map.addLayer({ id: 'poi-glow', type: 'circle', source: 'pois', filter: lit, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, glow(8, 0.6), 18, glow(30, 2)], 'circle-color': '#ffd000', 'circle-blur': 0.6, 'circle-opacity': ['interpolate', ['linear'], ['get', 'light'], 1, 0.75, 10, 1], 'circle-pitch-alignment': 'map' } });
   map.addLayer({ id: 'poi-halo', type: 'circle', source: 'pois', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 4, 18, 16], 'circle-color': color, 'circle-opacity': 0.2, 'circle-pitch-alignment': 'map' } });
-  map.addLayer({ id: 'poi', type: 'circle', source: 'pois', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 2.5, 18, 9], 'circle-color': ['case', won, '#fff3a0', color], 'circle-opacity': ['case', won, 1, 0.75], 'circle-stroke-color': ['case', won, '#f5a800', '#fff'], 'circle-stroke-width': ['case', won, 4, 2.5] } });
+  map.addLayer({ id: 'poi', type: 'circle', source: 'pois', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 2.5, 18, 9], 'circle-color': ['case', lit, '#fff3a0', color], 'circle-opacity': ['case', lit, 1, 0.75], 'circle-stroke-color': ['case', lit, '#f5a800', '#fff'], 'circle-stroke-width': ['case', lit, 4, 2.5] } });
   map.addLayer({ id: 'poi-label', type: 'symbol', source: 'pois', minzoom: 16,
     layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': 12, 'text-offset': [0, 1.3], 'text-anchor': 'top', 'text-optional': true },
     paint: { 'text-color': '#23422f', 'text-halo-color': '#fff', 'text-halo-width': 2 } });
@@ -104,6 +106,7 @@ async function loadPois() {
   const body = await res.json();
   pois = new Map(body.pois.map(p => [p.id, p]));
   drawPois();
+  play.placesLoaded();
   status(`${pois.size} POIs in view${testWalk ? '. Test walk: click the map to move.' : ''}`);
 }
 

@@ -4,13 +4,34 @@
 
 // --- numbers to tune ---
 export const ACTION_RADIUS_M = 60;
-export const PLAYER_HEALTH = 20;
-// A Shadow's hit is the sum of its dice plus `plus`.
-export const LEVELS = { 1: { health: 30, dice: 1, plus: 1 }, 2: { health: 55, dice: 2, plus: 0 }, 3: { health: 80, dice: 2, plus: 1 } };
-export const LEVEL_SHARE = [50, 35, 15]; // percent of places at level 1, 2, 3
-export const DICE = 3;
-export const REROLLS = 2;
-export const MULTIPLIERS = { pair: 1, straight: 2, three: 3 };
+// Player levels from 1: [dice, rerolls a turn (shared by all the dice), max health, damage bonus].
+export const PLAYER_LEVELS = [
+  [3, 2, 20, 0], [3, 2, 23, 1], [3, 3, 23, 1], [3, 3, 26, 2], [4, 3, 26, 2],
+  [4, 3, 29, 4], [4, 4, 29, 4], [4, 4, 33, 6], [4, 4, 37, 8], [5, 4, 37, 8],
+  [5, 4, 42, 11], [5, 4, 47, 14], [5, 4, 53, 17], [5, 4, 60, 20], [5, 5, 60, 20],
+  [5, 5, 68, 23], [5, 5, 77, 26], [5, 5, 87, 29], [5, 5, 98, 32], [5, 5, 111, 35],
+];
+export const MAX_LEVEL = PLAYER_LEVELS.length;
+export const XP_PER_LEVEL = 40; // going from player level n to n+1 costs n times this
+// Shadow levels from 1: [health, hit dice, hit plus]. A hit is the sum of the dice plus `plus`.
+export const SHADOWS = [
+  [69, 1, 2], [84, 1, 2], [97, 1, 2], [98, 1, 3], [148, 1, 3], [162, 2, 0], [185, 2, 0], [194, 2, 1],
+  [203, 2, 2], [275, 2, 2], [270, 2, 4], [289, 2, 5], [302, 3, 3], [332, 3, 4], [356, 3, 4], [369, 3, 6],
+  [375, 4, 5], [377, 4, 8], [407, 4, 10], [413, 5, 10], [415, 5, 14], [427, 5, 18],
+];
+export const MAX_SHADOW = SHADOWS.length;
+export const XP_PER_SHADOW_LEVEL = 10; // for a real win
+export const PRACTICE_XP_SHARE = 4; // a practice win gives a quarter of that, rounded up
+export const PRACTICE_INGREDIENT_CHANCE = 0.5;
+export const DAILY_LIGHT_STEP = 5; // one more daily ingredient for every so many light levels
+// What a hand adds to the dice in it.
+export const PAIR_BONUS = 5;
+export const TWO_PAIRS_BONUS = 12;
+export const THREE_BONUS = 32;
+export const STRAIGHT_BONUS = { 3: 15, 4: 41, 5: 36 }; // by how many dice are in a row
+export const FULL_HOUSE_BONUS = 50;
+export const FOUR_BONUS = 75;
+export const FIVE_BONUS = 95;
 export const TWIN_FACTOR = 2; // Twin multiplies the next attack by this
 export const PIECE_CHANCE = 0.5;
 export const PIECE_DROP_WINDOW = 3; // a piece is for one of the first this many unfinished recipes
@@ -18,12 +39,8 @@ export const STARTER_HERBS = 2; // a new game can brew a Tonic at once
 export const TONIC_HEAL = 6;
 export const EMBER_DAMAGE = 8;
 export const THUNDER_DAMAGE = 20;
-export const WIND_REROLLS = 1;
+export const WIND_REROLLS = 2;
 export const TITAN_HEALTH = 10;
-export const XP_PER_WIN = { 1: 10, 2: 20, 3: 40 }; // by Shadow level
-export const XP_PER_LEVEL = 30; // going from player level n to n+1 costs n times this
-export const HEALTH_PER_LEVEL = 2;
-export const MAX_LEVEL = 10;
 export const INGREDIENTS = { herb: 'Herb', water: 'Water', stone: 'Stone dust', ink: 'Old ink' };
 export const CATEGORY_INGREDIENT = { nature: 'herb', food: 'water', landmark: 'stone', culture: 'ink' };
 // In book order. `needs` is how many of each ingredient, `pieces` how many recipe pieces (0 = known).
@@ -33,7 +50,7 @@ export const RECIPES = {
   fire: recipe('Fire', '🔥', { herb: 1, ink: 1 }, 0, 'Set one die to any number'),
   haze: recipe('Haze', '🌫️', { stone: 2 }, 1, "Halve the Shadow's next hit, rounded down"),
   ember: recipe('Ember', '☄️', { ink: 2 }, 1, `${EMBER_DAMAGE} damage to the Shadow at once`),
-  wind: recipe('Wind', '🌬️', { herb: 1, water: 1 }, 2, `${WIND_REROLLS} extra reroll for each die this turn`),
+  wind: recipe('Wind', '🌬️', { herb: 1, water: 1 }, 2, `${WIND_REROLLS} extra rerolls this turn`),
   stone: recipe('Stone', '🛡️', { stone: 1, water: 1 }, 2, "Block the Shadow's next hit"),
   tide: recipe('Tide', '🌊', { water: 2 }, 2, 'Roll all your dice again, without using rerolls'),
   mirror: recipe('Mirror', '🪞', { water: 1, ink: 1 }, 2, 'The next hit also hurts the Shadow as much as you'),
@@ -54,23 +71,6 @@ export function distanceM([lon1, lat1], [lon2, lat2]) {
   const a = Math.sin((lat2 - lat1) * rad / 2) ** 2 +
     Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin((lon2 - lon1) * rad / 2) ** 2;
   return 2 * 6371008.8 * Math.asin(Math.min(1, Math.sqrt(a)));
-}
-
-// Ids are sequential database numbers, so mix the bits first (the murmur3 finalizer).
-function hash(n) {
-  let h = (n % 0x100000000 ^ Math.floor(n / 0x100000000)) >>> 0;
-  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
-  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
-  return (h ^ (h >>> 16)) >>> 0;
-}
-
-export function shadowLevel(id) {
-  let roll = hash(Number(id)) % 100;
-  for (let i = 0; i < LEVEL_SHARE.length; i++) {
-    if (roll < LEVEL_SHARE[i]) return i + 1;
-    roll -= LEVEL_SHARE[i];
-  }
-  return LEVEL_SHARE.length;
 }
 
 // The ingredient a place always gives, or null when it is random.
@@ -94,50 +94,82 @@ export function playerLevel(xp) {
   return level < MAX_LEVEL ? { level, into, needed: XP_PER_LEVEL * level } : { level, into: 0, needed: 0 };
 }
 
-export const maxHealth = level => PLAYER_HEALTH + HEALTH_PER_LEVEL * (level - 1);
+export function levelStats(level) {
+  const [dice, rerolls, health, damage] = PLAYER_LEVELS[level - 1];
+  return { dice, rerolls, health, damage };
+}
+
+// What reaching `level` gave, such as "4th die" or "+3 health, +1 damage".
+export function levelGains(level, from = level - 1) {
+  const now = levelStats(level), before = levelStats(from);
+  const more = key => now[key] - before[key];
+  return [
+    more('dice') && `${now.dice}th die`,
+    more('rerolls') && `+${more('rerolls')} reroll`,
+    more('health') && `+${more('health')} health`,
+    more('damage') && `+${more('damage')} damage`,
+  ].filter(Boolean).join(', ');
+}
 
 // --- dice ---
 
 const die = rng => 1 + Math.floor(rng() * 6);
 const sum = list => list.reduce((a, b) => a + b, 0);
 
-// Three dice. A straight is any three in a row.
+// The best hand in 3, 4 or 5 dice. `counted` are the dice in it, lowest first, and `bonus` what the
+// hand adds to their sum.
 export function score(dice) {
-  const [low, mid, high] = [...dice].sort((a, b) => a - b);
-  const result = (name, damage) => ({ name, damage: Math.floor(damage) });
+  const sorted = [...dice].sort((a, b) => a - b);
+  // [how many, value], the biggest group first, then the higher value.
+  const groups = [...new Set(sorted)].map(v => [sorted.filter(d => d === v).length, v])
+    .sort(([a, x], [b, y]) => b - a || y - x);
+  const [[most, value], [next, second] = [0, 0]] = groups;
+  const hand = (name, bonus, counted) => ({ name, damage: bonus + sum(counted), bonus, counted: counted.sort((a, b) => a - b) });
+  const of = (n, v) => Array(n).fill(v);
 
-  if (low === high) return result('Three of a kind', sum(dice) * MULTIPLIERS.three);
-  if (low === mid || mid === high) return result('Pair', mid * 2 * MULTIPLIERS.pair);
-  if (mid === low + 1 && high === mid + 1) return result('Straight', sum(dice) * MULTIPLIERS.straight);
-  return result('Highest die', high);
+  if (most === 5) return hand('Five of a kind', FIVE_BONUS, sorted);
+  if (most === 4) return hand('Four of a kind', FOUR_BONUS, of(4, value));
+  if (most === 3 && next === 2) return hand('Full house', FULL_HOUSE_BONUS, sorted);
+  if (sorted.every((d, i) => d === sorted[0] + i)) return hand('Straight', STRAIGHT_BONUS[dice.length], sorted);
+  if (most === 3) return hand('Three of a kind', THREE_BONUS, of(3, value));
+  if (next === 2) return hand('Two pairs', TWO_PAIRS_BONUS, [...of(2, value), ...of(2, second)]);
+  if (most === 2) return hand('Pair', PAIR_BONUS, of(2, value));
+  return hand('Highest die', 0, [sorted.at(-1)]);
 }
 
 // --- fight ---
 
-const roll = (rng, count = DICE) => Array.from({ length: count }, () => die(rng));
+const roll = (rng, count) => Array.from({ length: count }, () => die(rng));
+
+export function shadow(level) {
+  const [health, dice, plus] = SHADOWS[level - 1];
+  return { health, dice, plus };
+}
 
 // What a Shadow of this level can hit for, such as "2–12".
 export function hitRange(level) {
-  const { dice, plus } = LEVELS[level];
+  const { dice, plus } = shadow(level);
   return `${dice + plus}–${dice * 6 + plus}`;
 }
 
-const fullRerolls = () => Array(DICE).fill(REROLLS); // one allowance for each die
-
-// potions is how many of each the player brings, such as { fire: 2, wind: 1 }.
-export function newFight(level, potions = {}, rng = Math.random, playerHealth = PLAYER_HEALTH) {
+// level is the Shadow's. potions is how many of each the player brings, such as { fire: 2, wind: 1 }.
+export function newFight(level, potions = {}, rng = Math.random, playerLevel = 1) {
+  const stats = levelStats(playerLevel);
   return {
     level,
-    health: playerHealth,
-    maxHealth: playerHealth,
-    shadowHealth: LEVELS[level].health,
-    dice: roll(rng),
-    rerolls: fullRerolls(), // left for each die this turn
+    practice: false,
+    health: stats.health,
+    maxHealth: stats.health,
+    bonus: stats.damage, // added to every attack
+    shadowHealth: shadow(level).health,
+    dice: roll(rng, stats.dice),
+    rerolls: stats.rerolls, // left this turn
+    turnRerolls: stats.rerolls,
     potions: { ...potions },
     ...Object.fromEntries(LASTING.map(key => [key, false])),
     over: null, // 'win' or 'lose'
     // { dealt, taken, blocked, shadowDice, plus }, plus `halved` and `mirrored` when Haze or Mirror acted,
-    // and after an attack `formula`, such as "(3 + 4 + 5) × 2".
+    // and after an attack `formula`, such as "32 + (4 + 4 + 4)".
     // No Shadow dice when your own blow or potion won.
     last: null,
   };
@@ -145,11 +177,11 @@ export function newFight(level, potions = {}, rng = Math.random, playerHealth = 
 
 export function reroll(fight, index, rng = Math.random) {
   const valid = Number.isInteger(index) && index >= 0 && index < fight.dice.length;
-  if (fight.over || !valid || fight.rerolls[index] < 1) return fight;
+  if (fight.over || !valid || fight.rerolls < 1) return fight;
   return {
     ...fight,
     dice: fight.dice.map((d, i) => i === index ? die(rng) : d),
-    rerolls: fight.rerolls.map((n, i) => i === index ? n - 1 : n),
+    rerolls: fight.rerolls - 1,
   };
 }
 
@@ -176,10 +208,10 @@ const EFFECTS = {
   },
   ember: f => harm(f, EMBER_DAMAGE),
   thunder: f => harm(f, THUNDER_DAMAGE),
-  wind: f => ({ ...f, rerolls: f.rerolls.map(n => n + WIND_REROLLS) }),
-  tide: (f, _, rng) => ({ ...f, dice: roll(rng) }),
+  wind: f => ({ ...f, rerolls: f.rerolls + WIND_REROLLS }),
+  tide: (f, _, rng) => ({ ...f, dice: roll(rng, f.dice.length) }),
   titan: f => ({ ...f, health: f.health + TITAN_HEALTH, maxHealth: f.maxHealth + TITAN_HEALTH }),
-  fate: f => ({ ...f, dice: Array(DICE).fill(6) }),
+  fate: f => ({ ...f, dice: f.dice.map(() => 6) }),
   ...Object.fromEntries(LASTING.map(key => [key, f => ({ ...f, [key]: true })])),
 };
 
@@ -191,38 +223,35 @@ export function usePotion(fight, potion, options = {}, rng = Math.random) {
   return { ...next, potions: { ...fight.potions, [potion]: fight.potions[potion] - 1 } };
 }
 
-export const attackDamage = fight => score(fight.dice).damage * (fight.twin ? TWIN_FACTOR : 1);
+export const attackDamage = fight => (score(fight.dice).damage + fight.bonus) * (fight.twin ? TWIN_FACTOR : 1);
 
-// The sum behind attackDamage for the dice on the table, such as "(3 + 4 + 5) × 2", without the result.
-// Without a combination it is the words "highest die", which damageFormula swaps for the number.
+// The sum behind attackDamage for the dice on the table, such as "5 + (2 + 2) + 4", without the result.
+// A highest die with nothing added to it is just the number.
 function damageTerms(fight) {
-  const dice = [...fight.dice].sort((a, b) => a - b);
-  const { name } = score(dice);
-  const twin = fight.twin ? [TWIN_FACTOR] : [];
-  const times = factors => factors.map(n => ` × ${n}`).join('');
-  if (name === 'Highest die') return `highest die${times(twin)}`;
-  const [counted, multiplier] = name === 'Pair' ? [[dice[1], dice[1]], MULTIPLIERS.pair]
-    : [dice, name === 'Straight' ? MULTIPLIERS.straight : MULTIPLIERS.three];
-  const factors = [...(multiplier === 1 ? [] : [multiplier]), ...twin];
-  const added = counted.join(' + ');
-  return factors.length ? `(${added})${times(factors)}` : added;
+  const { name, bonus, counted } = score(fight.dice);
+  const parts = name === 'Highest die' ? [...counted] : [bonus, `(${counted.join(' + ')})`];
+  if (fight.bonus) parts.push(fight.bonus);
+  const added = parts.join(' + ');
+  if (!fight.twin) return added;
+  return `${parts.length > 1 ? `(${added})` : added} × ${TWIN_FACTOR}`;
 }
 
-// Such as "(3 + 4 + 5) × 2 = 24", "6 × 2 = 12", or just "6".
+// Such as "5 + (2 + 2) = 9", "6 × 2 = 12", or just "6".
 export function damageFormula(fight) {
-  const terms = damageTerms(fight).replace('highest die', score(fight.dice).damage);
+  const terms = damageTerms(fight);
   const total = `${attackDamage(fight)}`;
-  // A highest die without Twin is already the total, so it isn't written twice.
+  // A lone highest die is already the total, so it isn't written twice.
   return terms === total ? total : `${terms} = ${total}`;
 }
 
 export function attack(fight, rng = Math.random) {
   if (fight.over) return fight;
   const dealt = attackDamage(fight);
-  const formula = damageTerms(fight);
+  const terms = damageTerms(fight);
+  const formula = terms === `${dealt}` ? 'highest die' : terms;
   const afterBlow = Math.max(0, fight.shadowHealth - dealt);
   if (!afterBlow) return { ...fight, twin: false, shadowHealth: 0, over: 'win', last: { ...wonAtOnce(dealt), formula } };
-  const { dice, plus } = LEVELS[fight.level];
+  const { dice, plus } = shadow(fight.level);
   const shadowDice = roll(rng, dice); // rolled before the player's new dice
   const hit = sum(shadowDice) + plus;
   // Stone takes the whole hit, so Haze and Mirror wait for one that lands.
@@ -239,7 +268,7 @@ export function attack(fight, rng = Math.random) {
   };
   if (!health) return { ...next, over: 'lose' }; // even if Mirror would have finished the Shadow
   if (!shadowHealth) return { ...next, over: 'win' };
-  return { ...next, dice: roll(rng), rerolls: fullRerolls() };
+  return { ...next, dice: roll(rng, fight.dice.length), rerolls: fight.turnRerolls };
 }
 
 // --- progress ---
@@ -251,7 +280,9 @@ export function newProgress() {
     ingredients: { ...zeros(Object.keys(INGREDIENTS)), herb: STARTER_HERBS },
     pieces: zeros(Object.keys(RECIPES)),
     potions: zeros(Object.keys(RECIPES)),
-    won: {}, // place id -> true
+    // place id -> { light, practiced, collected }: the highest Shadow level beaten there, and the days
+    // ('YYYY-MM-DD') of the last practice fight and daily ingredient. No entry means not lit.
+    places: {},
     xp: 0,
   };
 }
@@ -267,18 +298,58 @@ export function restoreProgress(data) {
       if (Number.isInteger(n) && n > 0) progress[group][key] = group === 'pieces' ? Math.min(n, RECIPES[key].pieces) : n;
     }
   }
-  for (const [id, won] of Object.entries(data?.won ?? {})) if (won === true) progress.won[id] = true;
+  for (const [id, saved] of Object.entries(data?.places ?? {})) {
+    const light = saved?.light;
+    if (!Number.isInteger(light) || light < 1 || light > MAX_SHADOW) continue;
+    progress.places[id] = { light };
+    for (const key of ['practiced', 'collected']) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(saved[key])) progress.places[id][key] = saved[key];
+    }
+  }
+  // Older saves only list the places won: they are lit at level 1.
+  const won = Object.entries(data?.won ?? {}).filter(([, value]) => value === true);
+  for (const [id] of won) progress.places[id] ??= { light: 1 };
   // Saves from before XP get it for the places already won.
-  progress.xp = Number.isInteger(data?.xp) && data.xp >= 0 ? data.xp
-    : Object.keys(progress.won).reduce((total, id) => total + XP_PER_WIN[shadowLevel(id)], 0);
+  progress.xp = Number.isInteger(data?.xp) && data.xp >= 0 ? data.xp : won.length * XP_PER_SHADOW_LEVEL;
   return progress;
 }
 
-export const isWon = (progress, id) => progress.won[id] === true;
+// 0 for a place that isn't lit.
+export const lightOf = (progress, id) => progress.places[id]?.light ?? 0;
+
+// The level of the Shadow waiting at a place: one above its light, but from the player's level to two
+// above it.
+export function waitingLevel(progress, id) {
+  const { level } = playerLevel(progress.xp);
+  return Math.min(Math.max(lightOf(progress, id) + 1, level), level + 2, MAX_SHADOW);
+}
 
 // playerPos is [lon, lat], or null while it isn't known.
-export function canFight(progress, place, playerPos) {
-  return !isWon(progress, place.id) && !!playerPos && distanceM(playerPos, [place.lon, place.lat]) <= ACTION_RADIUS_M;
+export function canFight(place, playerPos) {
+  return !!playerPos && distanceM(playerPos, [place.lon, place.lat]) <= ACTION_RADIUS_M;
+}
+
+// today is a 'YYYY-MM-DD' day, here and below.
+export const canPractice = (progress, id, today) => lightOf(progress, id) > 0 && progress.places[id].practiced !== today;
+
+const mark = (progress, id, values) => ({ ...progress, places: { ...progress.places, [id]: { ...progress.places[id], ...values } } });
+
+// Uses up the day's practice fight at a place, as the fight starts.
+export const usePractice = (progress, id, today) => canPractice(progress, id, today) ? mark(progress, id, { practiced: today }) : progress;
+
+export const dailyAmount = light => 1 + Math.floor(light / DAILY_LIGHT_STEP);
+
+const gain = (progress, ingredient, amount) => ({ ...progress.ingredients, [ingredient]: progress.ingredients[ingredient] + amount });
+
+// A lit place in reach gives its ingredient once a day. Returns { progress, reward }; reward is null
+// when there is nothing to collect.
+export function collectDaily(progress, place, playerPos, today, rng = Math.random) {
+  const light = lightOf(progress, place.id);
+  if (!light || progress.places[place.id].collected === today || !canFight(place, playerPos)) return { progress, reward: null };
+  const ingredient = ingredientFor(place, rng);
+  const amount = dailyAmount(light);
+  const next = mark(progress, place.id, { collected: today });
+  return { progress: { ...next, ingredients: gain(progress, ingredient, amount) }, reward: { ingredient, amount } };
 }
 
 export const knowsRecipe = (progress, potion) => progress.pieces[potion] >= RECIPES[potion].pieces;
@@ -303,29 +374,29 @@ export function spendPotion(progress, potion) {
   return { ...progress, potions: { ...progress.potions, [potion]: progress.potions[potion] - 1 } };
 }
 
-// Returns { progress, reward }; reward is null if the place was already won.
-export function applyWin(progress, place, rng = Math.random) {
-  if (isWon(progress, place.id)) return { progress, reward: null };
-  const ingredient = ingredientFor(place, rng);
-  const xp = XP_PER_WIN[shadowLevel(place.id)];
+// Rewards a fight that has just been won, whether by an attack, a potion or Mirror. Returns
+// { progress, reward }; reward is null if the fight isn't won. Call it once for a fight.
+export function claimWin(progress, fight, place, rng = Math.random) {
+  if (fight.over !== 'win') return { progress, reward: null };
+  const { level, practice } = fight;
+  const full = level * XP_PER_SHADOW_LEVEL;
+  const xp = practice ? Math.ceil(full / PRACTICE_XP_SHARE) : full;
+  const ingredient = !practice || rng() < PRACTICE_INGREDIENT_CHANCE ? ingredientFor(place, rng) : null;
   const next = {
-    ...progress,
-    won: { ...progress.won, [place.id]: true },
-    ingredients: { ...progress.ingredients, [ingredient]: progress.ingredients[ingredient] + 1 },
+    ...(practice ? progress : mark(progress, place.id, { light: level })),
+    ingredients: ingredient ? gain(progress, ingredient, 1) : progress.ingredients,
     xp: progress.xp + xp,
   };
-  const { level } = playerLevel(next.xp);
-  const reward = { ingredient, piece: null, newRecipe: null, xp, newLevel: level > playerLevel(progress.xp).level ? level : null };
+  const before = playerLevel(progress.xp).level, after = playerLevel(next.xp).level;
+  const reward = {
+    ingredient, piece: null, newRecipe: null, xp,
+    newLevel: after > before ? after : null, gained: after > before ? levelGains(after, before) : null,
+  };
   const unfinished = searching(progress);
-  if (unfinished.length && rng() < PIECE_CHANCE) {
+  if (!practice && unfinished.length && rng() < PIECE_CHANCE) {
     reward.piece = pick(unfinished, rng);
     next.pieces = { ...progress.pieces, [reward.piece]: progress.pieces[reward.piece] + 1 };
     if (knowsRecipe(next, reward.piece)) reward.newRecipe = reward.piece;
   }
   return { progress: next, reward };
-}
-
-// Rewards a fight that has just been won, whether by an attack, a potion or Mirror.
-export function claimWin(progress, fight, place, rng = Math.random) {
-  return fight.over === 'win' ? applyWin(progress, place, rng) : { progress, reward: null };
 }

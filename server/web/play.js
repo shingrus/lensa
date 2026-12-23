@@ -23,8 +23,15 @@ function h(tag, props = {}, ...children) {
 }
 const button = (text, onclick, props = {}) => h('button', { type: 'button', onclick, ...props }, text);
 const placeName = place => place.name || 'Unnamed';
-const shadowName = place => monsterTraits(place, game.shadowLevel(place.id)).name;
-const shadowMonster = (place, options) => drawMonster(place, game.shadowLevel(place.id), options);
+const shadowName = place => monsterTraits(place, 1).name; // the same at every level
+// The monster is drawn by how the Shadow compares with you: 1 (your level or below), 2 or 3.
+const look = (level, player) => Math.max(1, Math.min(3, level - player + 1));
+const HARDNESS = ['Fair fight', 'Hard', 'Very hard']; // by look - 1
+// The local date as 'YYYY-MM-DD'.
+function today() {
+  const d = new Date();
+  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+}
 const rewardText = place => {
   const i = game.fixedIngredient(place);
   return i ? game.INGREDIENTS[i] : 'Random ingredient';
@@ -63,8 +70,7 @@ function makeDie(onclick) {
   const num = h('span');
   const face = h('span', { class: 'face' }, num);
   const el = h('button', { type: 'button', class: 'die', onclick }, face);
-  const counter = h('div', { class: 'left', 'aria-hidden': 'true' }); // the button's label says it too
-  return { el, slot: h('div', {}, el, counter), face, num, counter, value: null, timers: [] };
+  return { el, face, num, value: null, timers: [] };
 }
 
 // Ends any animation and shows the die's real number.
@@ -95,11 +101,11 @@ function drop(die, i) {
 
 const wobble = (x, angle = 0) => ({ transform: `translateX(${x}px) rotate(${angle}deg)` });
 
-// A die with no rerolls left shakes, and its counter flashes.
-function refuse(die) {
+// With no rerolls left, the tapped die shakes and the shared counter flashes.
+function refuse(die, counter) {
   settle(die);
-  die.counter.getAnimations().forEach(a => a.cancel());
-  die.counter.animate([{ background: 'transparent', color: 'inherit' }, { background: '#ff7a59', color: '#fff', offset: 0.3 },
+  counter.getAnimations().forEach(a => a.cancel());
+  counter.animate([{ background: 'transparent', color: 'inherit' }, { background: '#ff7a59', color: '#fff', offset: 0.3 },
     { background: 'transparent', color: 'inherit' }], { duration: 500 });
   if (reducedMotion()) return;
   die.face.animate([wobble(0), wobble(-4), wobble(4), wobble(-2), wobble(0)], { duration: 250 });
@@ -157,11 +163,12 @@ function pop(die) {
   die.face.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.2)' }, { transform: 'scale(1)' }], { duration: 250 });
 }
 
-// getPlayer returns [lon, lat] or null; onWonChange redraws the map.
-export function initPlay({ getPlayer, onWonChange }) {
+// getPlayer returns [lon, lat] or null and getPlaces the places loaded; onLightChange redraws the map
+// and onCollect shows a line about daily ingredients.
+export function initPlay({ getPlayer, getPlaces, onLightChange, onCollect }) {
   let progress = load();
   let sheet = null; // { type: 'card', place } or { type: 'base', tab: 'brew' | 'book' }
-  let battle = null; // { place, fight, fire, message, reward, view }
+  let battle = null; // { place, fight, look, fire, message, reward, view }
   let lastDistance = ''; // as shown on the open card
 
   function save(next) {
@@ -180,6 +187,7 @@ export function initPlay({ getPlayer, onWonChange }) {
 
   const renderLevel = () => $('level').replaceChildren(levelBar(progress.xp));
   renderLevel();
+  const myLevel = () => game.playerLevel(progress.xp).level;
 
   // --- card and Base ---
 
@@ -194,19 +202,24 @@ export function initPlay({ getPlayer, onWonChange }) {
   }
 
   function cardView(place) {
-    const level = game.shadowLevel(place.id);
-    const { health } = game.LEVELS[level];
-    const won = game.isWon(progress, place.id);
+    const level = game.waitingLevel(progress, place.id);
+    const light = game.lightOf(progress, place.id);
+    const seen = look(level, myLevel());
+    const practice = game.canPractice(progress, place.id, today());
     return [
       header(placeName(place)),
       h('div', { class: 'msg' }, `${place.kind} · ${place.category}`),
-      h('div', { class: 'foe-card' }, shadowMonster(place, { defeated: won }), h('div', {},
-        h('p', {}, h('b', {}, `${shadowName(place)}, Shadow level ${level}`), ` · health ${health} · hits for ${game.hitRange(level)}`),
-        h('p', {}, `Reward: ${rewardText(place)} · ${game.XP_PER_WIN[level]} XP`))),
-      won ? h('p', { class: 'won' }, '✨ You have won this place.') : [
-        h('div', { class: 'msg' }, distanceText(place)),
-        button('Fight', () => startBattle(place), { class: 'wide', disabled: !game.canFight(progress, place, getPlayer()) }),
-      ],
+      h('p', { class: light ? 'won' : false }, light ? `✨ Light level ${light}` : 'Not lit'),
+      h('div', { class: 'foe-card' }, drawMonster(place, seen), h('div', {},
+        h('p', {}, h('b', {}, `${shadowName(place)}, level ${level}`), ` (hits for ${game.hitRange(level)}) · health ${game.shadow(level).health}`),
+        h('p', {}, h('b', {}, HARDNESS[seen - 1])),
+        h('p', {}, `Reward: ${rewardText(place)} · ${level * game.XP_PER_SHADOW_LEVEL} XP`))),
+      h('div', { class: 'msg' }, distanceText(place)),
+      button('Fight', () => startBattle(place), { class: 'wide', disabled: !game.canFight(place, getPlayer()), 'data-key': 'fight' }),
+      light ? [
+        button('Practice', () => startPractice(place), { class: 'ghost wide', disabled: !practice, 'data-key': 'practice' }),
+        h('div', { class: 'msg' }, practice ? `Practice: level ${light}, small rewards` : 'Practice used today'),
+      ] : null,
     ];
   }
 
@@ -229,10 +242,10 @@ export function initPlay({ getPlayer, onWonChange }) {
             { disabled: !game.canBrew(progress, key), 'aria-label': `Brew ${name}`, 'data-key': `brew-${key}` }));
       }),
       button('Reset progress', () => {
-        if (!window.confirm('Reset all progress? Wins, ingredients, recipe pieces and potions will be lost.')) return;
+        if (!window.confirm('Reset all progress? Lit places, levels, ingredients, recipe pieces and potions will be lost.')) return;
         save(game.newProgress());
         renderLevel();
-        onWonChange();
+        onLightChange();
         renderSheet();
       }, { class: 'ghost wide' }),
     ];
@@ -287,14 +300,25 @@ export function initPlay({ getPlayer, onWonChange }) {
   // --- fight ---
 
   // Every potion owned comes along.
-  function startBattle(place) {
-    if (!game.canFight(progress, place, getPlayer())) return renderSheet();
-    const health = game.maxHealth(game.playerLevel(progress.xp).level);
+  function begin(place, level, practice) {
     battle = {
-      place, fight: game.newFight(game.shadowLevel(place.id), progress.potions, Math.random, health),
-      fire: null, message: 'Tap a die to reroll it, or attack.', reward: null, view: null,
+      place, fight: { ...game.newFight(level, progress.potions, Math.random, myLevel()), practice },
+      look: look(level, myLevel()), fire: null, message: 'Tap a die to reroll it, or attack.', reward: null, view: null,
     };
     showBattle();
+  }
+
+  function startBattle(place) {
+    if (!game.canFight(place, getPlayer())) return renderSheet();
+    begin(place, game.waitingLevel(progress, place.id), false);
+  }
+
+  // From any distance. The day's practice is used up here, however the fight ends.
+  function startPractice(place) {
+    const day = today();
+    if (!game.canPractice(progress, place.id, day)) return renderSheet();
+    save(game.usePractice(progress, place.id, day));
+    begin(place, game.lightOf(progress, place.id), true);
   }
 
   function showBattle() {
@@ -325,7 +349,7 @@ export function initPlay({ getPlayer, onWonChange }) {
     battle.reward = result.reward;
     save(result.progress);
     renderLevel();
-    onWonChange();
+    onLightChange();
   }
 
   // Applies a potion and, if the rules accept it, takes it out of the inventory right away.
@@ -343,7 +367,7 @@ export function initPlay({ getPlayer, onWonChange }) {
       fire: `${name}: die set to ${options.value}.`,
       ember: `${name} hit for ${dealt}.`,
       thunder: `${name} hit for ${dealt}.`,
-      wind: `${name}: ${game.WIND_REROLLS} extra reroll for each die this turn.`,
+      wind: `${name}: ${game.WIND_REROLLS} extra rerolls this turn.`,
       tide: `${name}: all dice rolled again.`,
       fate: `${name}: all dice are 6.`,
       stone: `${name}: the next hit will be blocked.`,
@@ -365,7 +389,7 @@ export function initPlay({ getPlayer, onWonChange }) {
       return renderBattle();
     }
     const next = game.reroll(battle.fight, i);
-    if (next === battle.fight) return refuse(battle.view.dice[i]);
+    if (next === battle.fight) return refuse(battle.view.dice[i], battle.view.counter);
     battle.fight = next;
     battle.message = 'Rerolled.';
     jump(battle.view.dice[i]);
@@ -437,30 +461,33 @@ export function initPlay({ getPlayer, onWonChange }) {
     const damage = game.attackDamage(fight);
     const active = game.LASTING.filter(key => fight[key]);
     const isNew = !battle.view;
+    $('battle-card').classList.add('fighting');
     if (isNew) {
       const dice = fight.dice.map((_, i) => makeDie(() => tapDie(i)));
-      const body = h('div', { class: 'foe-body' }, shadowMonster(place));
+      const body = h('div', { class: 'foe-body' }, drawMonster(place, battle.look));
       const rolled = h('div', { class: 'shadow-dice', role: 'img' }); // filled by the first attack
-      battle.view = { top: h('div'), body, rolled, dice, bottom: h('div') };
-      $('battle-card').replaceChildren(h('h2', {}, placeName(place)), h('div', { class: 'foe' }, body, rolled),
-        battle.view.top, h('div', { class: 'dice' }, dice.map(d => d.slot)), battle.view.bottom);
+      const counter = h('div', { class: 'left' }); // rerolls left, for all the dice
+      battle.view = { top: h('div'), body, rolled, dice, counter, bottom: h('div') };
+      const head = h('div', { class: 'head' }, h('h2', {}, placeName(place)), fight.practice ? h('span', { class: 'tag' }, 'Practice') : '');
+      $('battle-card').replaceChildren(head, h('div', { class: 'foe' }, body, rolled),
+        battle.view.top, h('div', { class: 'dice' }, dice.map(d => d.el)), counter, battle.view.bottom);
       $('battle-card').scrollTop = 0;
     }
-    const { top, dice, bottom } = battle.view;
+    const { top, dice, counter, bottom } = battle.view;
     top.replaceChildren(...[
-      bar(`${shadowName(place)} (hits for ${game.hitRange(fight.level)})`, fight.shadowHealth, game.LEVELS[fight.level].health, 'shadow'),
+      bar(`${shadowName(place)}, level ${fight.level} (hits for ${game.hitRange(fight.level)})`, fight.shadowHealth, game.shadow(fight.level).health, 'shadow'),
       bar('You', fight.health, fight.maxHealth, 'you'),
-      active.length ? h('div', { class: 'active' }, `Active: ${active.map(title).join(' · ')}`) : null,
+      h('div', { class: 'active' }, active.length ? `Active: ${active.map(title).join(' · ')}` : ''), // always there, so the dice stay put
       h('div', { class: 'message', role: 'status' }, battle.message),
     ].filter(Boolean));
     dice.forEach((die, i) => {
-      const left = fight.rerolls[i];
       die.value = fight.dice[i];
       if (!die.timers.length) die.num.textContent = die.value;
-      die.counter.textContent = `${left} left`;
       die.el.classList.toggle('target', fire?.die === i);
-      die.el.setAttribute('aria-label', `Die ${i + 1}: ${die.value}, ${left} ${left === 1 ? 'reroll' : 'rerolls'} left`);
+      die.el.setAttribute('aria-label', `Die ${i + 1}: ${die.value}`);
     });
+    const left = fight.rerolls;
+    counter.textContent = `${left || 'No'} ${left === 1 ? 'reroll' : 'rerolls'} left`;
     bottom.replaceChildren(...[
       h('div', { class: 'combo' }, name),
       h('div', { class: 'formula' }, game.damageFormula(fight)),
@@ -475,23 +502,27 @@ export function initPlay({ getPlayer, onWonChange }) {
 
   function overView() {
     const { fight, reward, place } = battle;
+    const monster = defeated => h('div', { class: 'foe' }, h('div', { class: 'foe-body' }, drawMonster(place, battle.look, { defeated })));
     if (fight.over === 'lose') {
       return [
         h('h2', {}, `${shadowName(place)} wins`),
-        h('div', { class: 'foe' }, h('div', { class: 'foe-body' }, shadowMonster(place))),
+        monster(false),
         h('p', {}, battle.message),
-        button('Try again', () => startBattle(place), { class: 'wide', disabled: !game.canFight(progress, place, getPlayer()) }),
-        h('div', { class: 'msg' }, distanceText(place)),
+        fight.practice ? h('p', {}, 'Practice used today.') : [
+          button('Try again', () => startBattle(place), { class: 'wide', disabled: !game.canFight(place, getPlayer()) }),
+          h('div', { class: 'msg' }, distanceText(place)),
+        ],
         button('Close', endBattle, { class: 'ghost wide' }),
       ];
     }
     return [
-      h('h2', {}, '✨ You won!'),
-      h('div', { class: 'foe' }, h('div', { class: 'foe-body' }, shadowMonster(place, { defeated: true }))),
-      h('p', {}, `${battle.message} ${placeName(place)} is lit.`),
+      h('h2', {}, fight.practice ? '✨ Practice won!' : '✨ You won!'),
+      monster(true),
+      h('p', {}, fight.practice ? battle.message
+        : `${battle.message} ${placeName(place)} is lit, light level ${game.lightOf(progress, place.id)}.`),
       reward ? [h('p', {}, h('b', {}, `+${reward.xp} XP`)), levelBar(progress.xp)] : null,
-      reward?.newLevel ? h('p', { class: 'won' }, `Level ${reward.newLevel}! Max health is now ${game.maxHealth(reward.newLevel)}.`) : null,
-      reward ? h('p', {}, `Ingredient: ${game.INGREDIENTS[reward.ingredient]}`) : null,
+      reward?.newLevel ? h('p', { class: 'won' }, `Level ${reward.newLevel}! ${reward.gained}`) : null,
+      reward ? h('p', {}, reward.ingredient ? `Ingredient: ${game.INGREDIENTS[reward.ingredient]}` : 'No ingredient this time.') : null,
       reward?.piece && !reward.newRecipe ? h('p', {},
         `Recipe piece: ${game.RECIPES[reward.piece].name} (${progress.pieces[reward.piece]}/${game.RECIPES[reward.piece].pieces})`) : null,
       reward?.newRecipe ? [
@@ -509,6 +540,7 @@ export function initPlay({ getPlayer, onWonChange }) {
       renderFight();
     } else {
       battle.view = null;
+      card.classList.remove('fighting');
       card.replaceChildren(...overView().flat(2).filter(Boolean));
       const gained = battle.reward?.xp;
       if (gained) fillBar(card.querySelector('.level'), progress.xp - gained, progress.xp);
@@ -521,14 +553,32 @@ export function initPlay({ getPlayer, onWonChange }) {
     renderSheet();
   };
 
+  // Daily ingredients come by themselves from the lit places in reach.
+  function collect() {
+    let next = progress;
+    const got = [];
+    for (const place of getPlaces()) {
+      const { progress: after, reward } = game.collectDaily(next, place, getPlayer(), today());
+      if (!reward) continue;
+      next = after;
+      got.push(`${reward.amount} ${game.INGREDIENTS[reward.ingredient]} at ${placeName(place)}`);
+    }
+    if (!got.length) return;
+    save(next);
+    onCollect(`Collected ${got.join(', ')}`);
+    if (sheet?.type === 'base') renderSheet();
+  }
+
   return {
-    isWon: id => game.isWon(progress, id),
+    light: id => game.lightOf(progress, id),
     openCard(place) {
       sheet = { type: 'card', place };
       renderSheet();
     },
+    placesLoaded: collect,
     // Redraw the open card only when its text changes, so GPS updates don't replace a button mid-tap.
     playerMoved() {
+      collect();
       if (sheet?.type !== 'card' || battle) return;
       if (distanceText(sheet.place) !== lastDistance) renderSheet();
     },

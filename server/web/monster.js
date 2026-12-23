@@ -38,7 +38,8 @@ function prng(seed) {
   };
 }
 
-// The level only makes it bigger and meaner: every draw happens at every level.
+// level is 1 to 3, how the Shadow compares with the player. It only makes the monster bigger and meaner:
+// every draw happens at every level.
 export function monsterTraits(place, level) {
   const rng = prng(hashText(seedText(place)));
   const pick = list => list[Math.floor(rng() * list.length)];
