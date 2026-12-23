@@ -1,7 +1,11 @@
 # Game design
 
-What the prototype's rules are, why they are that way, and what may come later. The rules live in
-`server/web/game.js`. If this file and the code disagree, the code is right.
+The game's rules, why they are that way, and what may come later. Earlier versions of the rules are
+in this file's git history.
+
+**Not built yet:** the poker hands, 20 levels, Shadows that follow your level, and lit places below are
+the agreed design. The live game still has the earlier rules (3 dice, Shadow levels 1 to 3, 10 player
+levels), which are in `server/web/game.js`.
 
 **The question the prototype answers:** is this loop fun? Walk to a place, beat its Shadow with dice,
 collect an ingredient, brew a potion, use it in a harder fight.
@@ -11,35 +15,80 @@ collect an ingredient, brew a potion, use it in a harder fight.
 ### Places and Shadows
 
 - You can fight at a place within 60 m of you, measured in a straight line.
-- Each place has a Shadow whose level is worked out from the place's database `id`, so it never changes
-  while the `id` stays the same.
+- Shadow levels match player levels, from 1 to 20 and beyond. Each level is about 12% stronger than
+  the one before, in health and in hits.
+- A place has no fixed level. It offers a Shadow at your level or up to 2 levels above, never a weaker
+  one. After you win there, the next Shadow in that place is one level higher.
+- A Shadow 3 or more levels above you is the "try your luck" fight, with a big prize.
 - Each Shadow's look and name are generated from the place's coordinates (to 5 decimals). A higher level
   looks bigger and meaner. The code is `server/web/monster.js`.
-- A place you have won stays lit and can't be fought again.
 
-| Shadow level | Share of places | Health | Hit | Hits for | XP |
-| --- | --- | --- | --- | --- | --- |
-| 1 | 50% | 30 | 1 die + 1 | 2–7 | 10 |
-| 2 | 35% | 55 | 2 dice | 2–12 | 20 |
-| 3 | 15% | 80 | 2 dice + 1 | 3–13 | 40 |
+Chance to win without potions:
+
+| Shadow | Chance |
+| --- | --- |
+| 1 level below you (practice only) | about 87% |
+| Your level | 70% |
+| 1 level above | 45% |
+| 2 levels above | about 22% |
+| 3 levels above | about 8% |
+| 4 levels above | about 2% |
 
 ### Fight
 
 - You start every fight with full health: 20 at player level 1.
-- Each turn, 3 dice are rolled. Tap a die to reroll it, up to twice per die per turn. Attack at any time.
-- If the Shadow survives your attack, it rolls its dice and hits back for their sum plus its bonus. Potions can
-  block, halve or return that hit. At 0 health you lose, and you can try again at once.
+- Each turn, your dice are rolled: 3 at first, more at higher levels. Tap a die to reroll it. All dice
+  share one reroll counter, new every turn, and one die can take several rerolls. Attack at any time.
+- If the Shadow survives your attack, it rolls its dice and hits back. Potions can block, halve or
+  return that hit. At 0 health you lose, and you can try again at once.
 
-| Roll | Damage |
-| --- | --- |
-| No combination | highest die |
-| Pair | sum of the pair |
-| Straight (three in a row) | sum x 2 |
-| Three of a kind | sum x 3 |
+A better hand always beats a worse one. Each hand has a fixed bonus, plus the sum of the dice in it.
+
+| Hand | Damage | Example |
+| --- | --- | --- |
+| Highest die | the die | 6 |
+| Pair | 5 + dice | 5 + (2 + 2) = 9 |
+| Two pairs | 12 + dice | 12 + (5 + 5 + 3 + 3) = 28 |
+| Three of a kind | 32 + dice | 32 + (4 + 4 + 4) = 44 |
+| Straight | bonus + dice | 36 + (2 + 3 + 4 + 5 + 6) = 56 |
+| Full house | 50 + dice | 50 + (3 + 3 + 3 + 5 + 5) = 69 |
+| Four of a kind | 75 + dice | 75 + (6 + 6 + 6 + 6) = 99 |
+| Five of a kind | 95 + dice | 95 + (6 x 5) = 125 |
+
+- A straight must use all your dice: 3 in a row with 3 dice, 5 in a row with 5.
+- With 3 or 4 dice, the hands that need more dice don't exist yet.
+
+### Lit places
+
+Beating a Shadow lights the place. A lit place has a **light level**: the highest Shadow you have
+beaten there. A brighter glow on the map means a higher level.
+
+A lit place gives you three things:
+
+- **A daily ingredient.** Once a day, when you walk past, with no fight. Brighter places give more.
+- **A practice fight**, once a day, from anywhere.
+- **A stronger Shadow** to beat on the spot, which raises the light level.
+
+### Practice fight
+
+For playing at home. Real progress still needs a walk.
+
+- At any place you have lit, from anywhere, once per place per day.
+- Against the highest Shadow you have beaten there, never a stronger one.
+- A win gives a quarter of the XP of a real win, and the place's ingredient on half of the wins.
+  No recipe pieces, and the light level doesn't rise.
+- Potions can be used and are spent as usual.
+- A loss gives nothing, and uses up that place's practice fight for the day.
+
+| | Real fight at the place | Practice fight from home |
+| --- | --- | --- |
+| XP, for example | 40 | 10 |
+| Ingredient | always 1 | 1 on about half of the wins |
+| Recipe piece | sometimes | never |
 
 ### Rewards
 
-- Every win gives XP and 1 ingredient.
+- Every win at a place gives XP and 1 ingredient. Practice wins give less, see above.
 - Every win has a 50% chance to also give 1 piece of a recipe, picked at random from the first 3 unfinished ones
   in book order.
 - A new game, or one after Reset progress, starts with 2 Herb.
@@ -65,7 +114,7 @@ In recipe book order:
 | Fire | Herb + Old ink | known from the start | set one die to any number |
 | Haze | 2 Stone dust | 1 piece | the Shadow's next hit is halved, rounded down |
 | Ember | 2 Old ink | 1 piece | 8 damage to the Shadow at once |
-| Wind | Herb + Water | 2 pieces | 1 extra reroll for each die this turn |
+| Wind | Herb + Water | 2 pieces | 2 extra rerolls this turn |
 | Stone | Stone dust + Water | 2 pieces | block the Shadow's next hit |
 | Tide | 2 Water | 2 pieces | roll all your dice again without using rerolls |
 | Mirror | Water + Old ink | 2 pieces | the Shadow's next hit also damages it by the amount you take |
@@ -87,22 +136,38 @@ A potion is gone when you use it, even if you lose, leave or refresh. Unused one
 
 ### Player levels
 
-- Going from level n to n+1 costs n x 30 XP. The highest level is 10.
-- Each level adds 2 max health.
+20 levels. Each level makes you about 12% stronger. Dice and rerolls come only from levels, so nobody
+is stuck through bad luck.
+
+| Level | Reward |
+| --- | --- |
+| 1 | 3 dice, 2 rerolls |
+| 3 | 3 rerolls |
+| **5** | **4th die** |
+| 7 | 4 rerolls |
+| **10** | **5th die** |
+| 15 | 5 rerolls |
+| 20 | to decide |
+| all others | a small reward, about +7% strength: more health or +1 damage |
 
 ## Decisions
 
 | Decision | Why |
 | --- | --- |
-| 3 dice instead of the first version's 5 | Requested after the first version. Two dice could only make a pair or nothing |
+| Poker hands: a fixed bonus per hand plus the dice in it | With sum and multiplier rules, a pair of 2s did less than a single 6, although a pair is rarer. Now a rarer hand always does more |
+| One reroll counter shared by all dice | Every reroll is a choice between dice |
+| 3 dice at the start, a 4th at level 5, a 5th at level 10 | A new die is the big reward: average damage per turn goes from about 21 to 38 to 60. Rerolls are the small rewards between |
+| 20 player levels, each about 12% stronger | Small steps, and numbers stay readable: about 9 times stronger at level 20, health from 20 to about 170 |
+| Win chances 70% / 45% / 22% for a Shadow at your level, 1 above, 2 above | 70% / 25% / 1% was tried first, but it needs 30% steps, so 20 levels would mean health in the thousands |
+| A place offers Shadows near your level instead of having a fixed level | No weak fights to farm, and your own neighbourhood never runs out |
+| A lit place gives a daily ingredient and a daily practice fight | Before, a lit place was only a trophy. Now a daily route is worth walking, and there is something to do at home |
+| Practice gives a quarter of the XP and can't raise a light level | Walking must stay clearly better than playing from the couch |
 | All potions come along to every fight | One screen less before each fight; choosing which to use happens in the fight |
-| Tapping a die rerolls it at once | Quicker than choosing dice and pressing a button. Each die has its own 2 rerolls, so rerolling one never costs another |
-| A pair of 1s does 2 damage, even next to a 6 | The simplest reading of the damage table |
+| Tapping a die rerolls it at once | Quicker than choosing dice and pressing a button |
 | The monster is drawn from the place's coordinates | Everyone sees the same one, with nothing to store |
 | The Shadow rolls dice | So its hits aren't always the same |
 | Only one of Stone, Haze, Mirror or Twin active at a time | Otherwise the second would be wasted |
 | Recipe pieces drop for the first 3 unfinished recipes in book order | Recipes arrive a few at a time, simple ones first, instead of 11 half-finished ones |
-| Players have levels and an XP bar | Requested after the first version, to show progress between fights. Each level adds a little health, so it also helps with harder Shadows |
 | New games start with 2 Herb | A Tonic can be brewed before the first fight, so brewing is found early |
 | Wind and Stone need 2 pieces, down from 3 | With many more recipes to find, each comes sooner |
 | Real location by default, Test walk optional | Players should see where they really are. Test walk is for playing at a desk |
@@ -112,23 +177,30 @@ A potion is gone when you use it, even if you lose, leave or refresh. Unused one
 
 ## Balance
 
-Simulated win rates with 3 dice, 20,000 fights each, making the best choice for damage every time. Real
+Fights were calculated exactly, for the best choice for damage every time and without potions. Real
 players will win a bit less often.
 
-| Shadow level | 20 health | 20 health and one Stone | 26 health (player level 4) |
-| --- | --- | --- | --- |
-| 1 | about 100% | 100% | 100% |
-| 2 | 71% | 91% | 88% |
-| 3 | 28% | 56% | 50% |
+- The win chances in the table under Places and Shadows are reachable with 12% steps per level.
+- **Problem: choices are almost automatic.** "Keep the matching dice, reroll another" wins 67% where
+  perfect play wins 68%. The game rewards luck, not thinking.
+- Fights are short, 2 to 3 turns.
 
-These numbers predate Tonic, Haze, Ember and the other newer potions, and don't cover them.
+## Still to decide
 
-Level 1 is almost impossible to lose, which is fine for learning but may get boring.
+1. How to make choices matter. Options: rerolls for the whole fight instead of per turn; hand upgrades
+   found on the map; Shadows with weaknesses.
+2. The straight's bonus for 3, 4 and 5 dice.
+3. Each Shadow level's health and hits, set by simulation.
+4. The exact reward for each ordinary level, and for level 20.
+5. XP: how much a Shadow gives and what a level costs.
+6. The prize for the "try your luck" fight.
+7. How soon a new Shadow appears in a place after a win.
+8. How much each potion may shift the odds.
+9. How many ingredients a brighter place gives each day.
+10. The practice rewards are first guesses.
 
 ## Maybe later
 
-- More dice as the player levels up, for example a 4th at level 5 and a 5th at level 8. This needs new
-  damage rules for 4 and 5 dice, and probably stronger Shadows.
 - Progress saved to the player's account in Postgres, if the loop turns out to be fun.
 - Fights checked by the server. Needed before anything multiplayer.
 - Left out of the prototype on purpose: factions, gardens, seeds, light paths, energy, gold, multiplayer,
