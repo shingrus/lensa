@@ -3,5 +3,5 @@ package web
 
 import "embed"
 
-//go:embed index.html app.js app.css style.json
+//go:embed index.html app.js app.css style.json game.js play.js
 var Files embed.FS

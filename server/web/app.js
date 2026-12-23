@@ -1,10 +1,24 @@
+import { ACTION_RADIUS_M } from './game.js';
+import { initPlay } from './play.js';
+
 const LONDON = [-0.1276, 51.5072];
-const ACTION_RADIUS_M = 60; // how close you must be to interact with a POI
+const WALK_KEY = 'lensa.walk'; // the Test walk switch and where it left the player
 const COLORS = { landmark: '#ff7a59', culture: '#a66cff', nature: '#2fbf71', food: '#ffb020', civic: '#3b82f6', sport: '#ef4b8c', transit: '#6b7280' };
 const $ = id => document.getElementById(id);
 const status = t => { $('status').textContent = t || ''; };
 
-const map = new maplibregl.Map({ container: 'map', style: 'style.json', center: LONDON, zoom: 16, pitch: 50, maxPitch: 70 });
+let testWalk = true, walkPos = LONDON;
+try {
+  const saved = JSON.parse(localStorage.getItem(WALK_KEY));
+  if (saved?.test === false) testWalk = false;
+  const [lon, lat] = saved?.pos ?? [];
+  if (Number.isFinite(lon) && Number.isFinite(lat) && Math.abs(lat) <= 90) walkPos = [lon, lat];
+} catch { /* first start, or no storage */ }
+function saveWalk() {
+  try { localStorage.setItem(WALK_KEY, JSON.stringify({ test: testWalk, pos: walkPos })); } catch { /* not saved */ }
+}
+
+const map = new maplibregl.Map({ container: 'map', style: 'style.json', center: testWalk ? walkPos : LONDON, zoom: 16, pitch: 50, maxPitch: 70 });
 map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
 
 let player = null;
@@ -20,53 +34,110 @@ function setPlayer(lngLat) {
   if (!player) { const el = document.createElement('div'); el.className = 'player'; player = new maplibregl.Marker({ element: el }).setLngLat(lngLat).addTo(map); }
   player.setLngLat(lngLat);
   map.getSource('reach')?.setData(circle(lngLat, ACTION_RADIUS_M));
+  play.playerMoved();
+}
+const playerPos = () => player ? player.getLngLat().toArray() : null;
+
+let pois = new Map(); // id -> place, as last loaded
+function drawPois() {
+  map.getSource('pois')?.setData({ type: 'FeatureCollection', features: [...pois.values()].map(p => (
+    { type: 'Feature', properties: { ...p, won: play.isWon(p.id) }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } })) });
 }
 
+const play = initPlay({ getPlayer: playerPos, onWonChange: drawPois });
+if (testWalk) setPlayer(walkPos);
+
 map.on('load', () => {
-  map.addSource('reach', { type: 'geojson', data: circle(LONDON, ACTION_RADIUS_M) });
+  map.addSource('reach', { type: 'geojson', data: circle(playerPos() ?? LONDON, ACTION_RADIUS_M) });
   map.addLayer({ id: 'reach', type: 'fill', source: 'reach', paint: { 'fill-color': '#3b82f6', 'fill-opacity': 0.12 } });
   map.addLayer({ id: 'reach-line', type: 'line', source: 'reach', paint: { 'line-color': '#3b82f6', 'line-width': 2, 'line-dasharray': [2, 2] } });
 
   map.addSource('pois', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
   const color = ['match', ['get', 'category'], ...Object.entries(COLORS).flat(), '#999'];
-  map.addLayer({ id: 'poi-halo', type: 'circle', source: 'pois', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 4, 18, 16], 'circle-color': color, 'circle-opacity': 0.25, 'circle-pitch-alignment': 'map' } });
-  map.addLayer({ id: 'poi', type: 'circle', source: 'pois', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 2.5, 18, 9], 'circle-color': color, 'circle-stroke-color': '#fff', 'circle-stroke-width': 2.5 } });
+  const won = ['==', ['get', 'won'], true];
+  // Places you have won glow gold; the others are a little dimmed.
+  map.addLayer({ id: 'poi-glow', type: 'circle', source: 'pois', filter: won, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 9, 18, 34], 'circle-color': '#ffd000', 'circle-blur': 0.6, 'circle-opacity': 0.95, 'circle-pitch-alignment': 'map' } });
+  map.addLayer({ id: 'poi-halo', type: 'circle', source: 'pois', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 4, 18, 16], 'circle-color': color, 'circle-opacity': 0.2, 'circle-pitch-alignment': 'map' } });
+  map.addLayer({ id: 'poi', type: 'circle', source: 'pois', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 2.5, 18, 9], 'circle-color': ['case', won, '#fff3a0', color], 'circle-opacity': ['case', won, 1, 0.75], 'circle-stroke-color': ['case', won, '#f5a800', '#fff'], 'circle-stroke-width': ['case', won, 4, 2.5] } });
   map.addLayer({ id: 'poi-label', type: 'symbol', source: 'pois', minzoom: 16,
     layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': 12, 'text-offset': [0, 1.3], 'text-anchor': 'top', 'text-optional': true },
     paint: { 'text-color': '#23422f', 'text-halo-color': '#fff', 'text-halo-width': 2 } });
 
-  map.on('click', 'poi', e => {
-    const p = e.features[0].properties;
-    new maplibregl.Popup({ offset: 12 }).setLngLat(e.lngLat)
-      .setHTML(`<b>${escapeHtml(p.name || 'Unnamed')}</b><br><small>${escapeHtml(p.kind)} · ${escapeHtml(p.category)}</small>`).addTo(map);
-  });
+  map.on('click', onMapClick);
   map.on('mouseenter', 'poi', () => { map.getCanvas().style.cursor = 'pointer'; });
   map.on('mouseleave', 'poi', () => { map.getCanvas().style.cursor = ''; });
 
   map.on('moveend', loadPois);
   loadPois();
-  locate();
+  if (!testWalk) startGps();
 });
+
+// A place near the click opens its card. Otherwise, with Test walk on, the player moves there.
+function onMapClick({ point, lngLat }) {
+  const slop = 8; // px, for fingers
+  const hits = map.queryRenderedFeatures([[point.x - slop, point.y - slop], [point.x + slop, point.y + slop]], { layers: ['poi', 'poi-label'] });
+  const away = p => { const at = map.project([p.lon, p.lat]); return Math.hypot(at.x - point.x, at.y - point.y); };
+  const near = hits.map(f => pois.get(f.properties.id)).filter(Boolean).sort((a, b) => away(a) - away(b))[0];
+  if (near) return play.openCard(near);
+  if (!testWalk) return;
+  walkPos = lngLat.wrap().toArray();
+  saveWalk();
+  setPlayer(walkPos);
+}
 
 const escapeHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 async function loadPois() {
-  if (map.getZoom() < 13) { map.getSource('pois').setData({ type: 'FeatureCollection', features: [] }); status('Zoom in to see POIs'); return; }
+  if (map.getZoom() < 13) { pois = new Map(); drawPois(); status('Zoom in to see POIs'); return; }
   const b = map.getBounds();
   const res = await fetch(`/api/pois?bbox=${[b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map(n => n.toFixed(5)).join(',')}`);
   if (!res.ok) return status('Could not load POIs');
-  const { pois } = await res.json();
-  map.getSource('pois').setData({ type: 'FeatureCollection', features: pois.map(p => ({ type: 'Feature', properties: p, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } })) });
-  status(`${pois.length} POIs in view`);
+  const body = await res.json();
+  pois = new Map(body.pois.map(p => [p.id, p]));
+  drawPois();
+  status(`${pois.size} POIs in view${testWalk ? '. Test walk: click the map to move.' : ''}`);
 }
 
-function locate() {
-  if (!navigator.geolocation) return setPlayer(LONDON);
-  navigator.geolocation.watchPosition(
-    pos => { const ll = [pos.coords.longitude, pos.coords.latitude]; const first = !player; setPlayer(ll); if (first) map.jumpTo({ center: ll }); },
-    () => { setPlayer(LONDON); status('Location unavailable, showing London'); },
-    { enableHighAccuracy: true });
+let gpsWatch = null;
+function stopGps() {
+  if (gpsWatch !== null) navigator.geolocation.clearWatch(gpsWatch);
+  gpsWatch = null;
 }
+function startGps() {
+  stopGps();
+  if (!navigator.geolocation) { if (!player) setPlayer(LONDON); return status('Location unavailable'); }
+  let first = true;
+  // A callback can still arrive after clearWatch, so each one checks that its watch is the current one.
+  const id = navigator.geolocation.watchPosition(
+    pos => {
+      if (testWalk || gpsWatch !== id) return;
+      const ll = [pos.coords.longitude, pos.coords.latitude];
+      setPlayer(ll);
+      if (first) map.jumpTo({ center: ll });
+      first = false;
+    },
+    () => {
+      if (testWalk || gpsWatch !== id) return;
+      if (!player) { setPlayer(LONDON); status('Location unavailable, showing London'); }
+      else status('Location unavailable');
+    },
+    { enableHighAccuracy: true });
+  gpsWatch = id;
+}
+$('test-walk').checked = testWalk;
+$('test-walk').onchange = e => {
+  testWalk = e.target.checked;
+  if (testWalk) {
+    stopGps();
+    walkPos = playerPos() ?? walkPos;
+    setPlayer(walkPos);
+    status('Test walk: click the map to move.');
+  } else {
+    status('Following your location.');
+    startGps();
+  }
+  saveWalk();
+};
 $('locate').onclick = () => player && map.flyTo({ center: player.getLngLat(), zoom: 17 });
 $('london').onclick = () => map.flyTo({ center: LONDON, zoom: 16 });
 

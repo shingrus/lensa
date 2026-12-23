@@ -42,6 +42,23 @@ http `PUBLIC_URL`: with any other, the site and the map run, but sign-in is off.
 Tests: `go test ./...` (the API tests create their own `lensa_test` database on the `docker compose` Postgres, so your
 seeded data is untouched; they are skipped if it isn't running).
 
+## Play the prototype
+
+Open http://localhost:3000. No sign-in is needed, and progress is saved in the browser's `localStorage`.
+
+1. **Walk.** With **Test walk** on (the default), click an empty spot on the map to move there. Turn it off to use GPS.
+2. **Fight.** Click a place to see its Shadow and reward. Within 60 m, press Fight. Roll five dice, reroll the ones
+   you tap up to twice, then attack. The Shadow hits back if it survives.
+3. **Collect.** A win lights the place on the map and gives an ingredient, and sometimes a recipe piece.
+4. **Brew.** Open **Base** to brew potions. The Fire recipe is known; Wind and Stone need 3 pieces each.
+5. **Use them.** Bring up to 3 potions into a harder fight. A used potion is gone, even if you lose.
+
+**Reset progress** is at the bottom of Base.
+
+The rules are in `server/web/game.js`, and the numbers to tune (health, hits, level shares, damage multipliers,
+reach, recipe chance, potion ingredients) are the constants at its top. Test them from `server/` with
+`node --test web/game.test.mjs`.
+
 ## Deploy
 
 One Ubuntu 24.04 VM behind Cloudflare: see [infra/README.md](infra/README.md).
