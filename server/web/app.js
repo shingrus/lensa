@@ -31,11 +31,19 @@ function circle([lon, lat], r, n = 64) {
   }
   return { type: 'Feature', geometry: { type: 'Polygon', coordinates: [pts] } };
 }
-function setPlayer(lngLat) {
+// The coordinates line, latitude first. from: 'walk', the GPS accuracy in metres, or
+// nothing for a position that isn't the player's (the London fallback), which hides it.
+function showCoords([lon, lat], from) {
+  const at = `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+  $('coords').hidden = from === undefined;
+  $('coords').textContent = from === undefined ? '' : from === 'walk' ? `Test walk: ${at}` : `You: ${at} (±${Math.round(from)} m)`;
+}
+function setPlayer(lngLat, from) {
   if (!player) { const el = document.createElement('div'); el.className = 'player'; player = new maplibregl.Marker({ element: el }).setLngLat(lngLat).addTo(map); }
   player.setLngLat(lngLat);
   map.getSource('reach')?.setData(circle(lngLat, ACTION_RADIUS_M));
   play.playerMoved();
+  showCoords(lngLat, from);
 }
 const playerPos = () => player ? player.getLngLat().toArray() : null;
 
@@ -46,7 +54,7 @@ function drawPois() {
 }
 
 const play = initPlay({ getPlayer: playerPos, onWonChange: drawPois });
-if (testWalk) setPlayer(walkPos);
+if (testWalk) setPlayer(walkPos, 'walk');
 
 map.on('load', () => {
   map.addSource('reach', { type: 'geojson', data: circle(playerPos() ?? LONDON, ACTION_RADIUS_M) });
@@ -83,7 +91,7 @@ function onMapClick({ point, lngLat }) {
   if (!testWalk) return;
   walkPos = lngLat.wrap().toArray();
   saveWalk();
-  setPlayer(walkPos);
+  setPlayer(walkPos, 'walk');
 }
 
 const escapeHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -113,7 +121,7 @@ function startGps() {
     pos => {
       if (testWalk || gpsWatch !== id) return;
       const ll = [pos.coords.longitude, pos.coords.latitude];
-      setPlayer(ll);
+      setPlayer(ll, pos.coords.accuracy);
       if (first) map.jumpTo({ center: ll });
       first = false;
     },
@@ -131,10 +139,11 @@ $('test-walk').onchange = e => {
   if (testWalk) {
     stopGps();
     walkPos = playerPos() ?? walkPos;
-    setPlayer(walkPos);
+    setPlayer(walkPos, 'walk');
     status('Test walk: click the map to move.');
   } else {
     status('Following your location.');
+    $('coords').hidden = true; // until the first real fix
     startGps();
   }
   saveWalk();
