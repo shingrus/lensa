@@ -103,6 +103,13 @@ sudo /opt/lensa/bin/lensa-seed                     # from the saved file
 sudo /opt/lensa/bin/lensa-seed -london -refresh    # download the latest (about 125 MB)
 ```
 
+To add another area, give its centre and a radius in metres. This asks the public Overpass server, which is
+often busy, so try again later if it fails. Places already loaded stay. Munich was loaded like this:
+
+```sh
+sudo /opt/lensa/bin/lensa-seed -lat 48.1372 -lon 11.5755 -radius 5000
+```
+
 ## Logs
 
 ```sh

@@ -11,7 +11,7 @@ export const LEVEL_SHARE = [50, 35, 15]; // percent of places at level 1, 2, 3
 export const DICE = 3;
 export const REROLLS = 2;
 export const MULTIPLIERS = { pair: 1, straight: 2, three: 3 };
-export const MAX_POTIONS = 3; // brought into one fight
+export const TWIN_FACTOR = 2; // Twin multiplies the next attack by this
 export const PIECE_CHANCE = 0.5;
 export const PIECE_DROP_WINDOW = 3; // a piece is for one of the first this many unfinished recipes
 export const STARTER_HERBS = 2; // a new game can brew a Tonic at once
@@ -124,8 +124,8 @@ export function hitRange(level) {
 
 const fullRerolls = () => Array(DICE).fill(REROLLS); // one allowance for each die
 
-// potions is a list of names, such as ['fire', 'fire', 'wind'].
-export function newFight(level, potions = [], rng = Math.random, playerHealth = PLAYER_HEALTH) {
+// potions is how many of each the player brings, such as { fire: 2, wind: 1 }.
+export function newFight(level, potions = {}, rng = Math.random, playerHealth = PLAYER_HEALTH) {
   return {
     level,
     health: playerHealth,
@@ -133,10 +133,11 @@ export function newFight(level, potions = [], rng = Math.random, playerHealth = 
     shadowHealth: LEVELS[level].health,
     dice: roll(rng),
     rerolls: fullRerolls(), // left for each die this turn
-    potions: potions.slice(0, MAX_POTIONS),
+    potions: { ...potions },
     ...Object.fromEntries(LASTING.map(key => [key, false])),
     over: null, // 'win' or 'lose'
-    // { dealt, taken, blocked, shadowDice, plus }, plus `halved` and `mirrored` when Haze or Mirror acted.
+    // { dealt, taken, blocked, shadowDice, plus }, plus `halved` and `mirrored` when Haze or Mirror acted,
+    // and after an attack `formula`, such as "(3 + 4 + 5) × 2".
     // No Shadow dice when your own blow or potion won.
     last: null,
   };
@@ -153,7 +154,7 @@ export function reroll(fight, index, rng = Math.random) {
 }
 
 export function canUse(fight, potion) {
-  if (fight.over || !fight.potions.includes(potion)) return false;
+  if (fight.over || !(fight.potions[potion] > 0)) return false;
   if (potion === 'tonic' || potion === 'elixir') return fight.health < fight.maxHealth;
   return !(LASTING.includes(potion) && fight[potion]);
 }
@@ -187,17 +188,38 @@ export function usePotion(fight, potion, options = {}, rng = Math.random) {
   if (!canUse(fight, potion)) return fight;
   const next = EFFECTS[potion](fight, options, rng);
   if (!next) return fight;
-  const at = fight.potions.indexOf(potion);
-  return { ...next, potions: fight.potions.filter((_, i) => i !== at) };
+  return { ...next, potions: { ...fight.potions, [potion]: fight.potions[potion] - 1 } };
 }
 
-export const attackDamage = fight => score(fight.dice).damage * (fight.twin ? 2 : 1);
+export const attackDamage = fight => score(fight.dice).damage * (fight.twin ? TWIN_FACTOR : 1);
+
+// The sum behind attackDamage for the dice on the table, such as "(3 + 4 + 5) × 2", without the result.
+// With nothing it names the highest die, and its number only if `die` is given.
+function damageTerms(fight, die) {
+  const dice = [...fight.dice].sort((a, b) => a - b);
+  const { name } = score(dice);
+  const twin = fight.twin ? [TWIN_FACTOR] : [];
+  const times = factors => factors.map(n => ` × ${n}`).join('');
+  if (name === 'Nothing') return `highest die${die ? ` ${dice[2]}` : ''}${times(twin)}`;
+  const [counted, multiplier] = name === 'Pair' ? [[dice[1], dice[1]], MULTIPLIERS.pair]
+    : [dice, name === 'Straight' ? MULTIPLIERS.straight : MULTIPLIERS.three];
+  const factors = [...(multiplier === 1 ? [] : [multiplier]), ...twin];
+  const added = counted.join(' + ');
+  return factors.length ? `(${added})${times(factors)}` : added;
+}
+
+// Such as "(3 + 4 + 5) × 2 = 24", or "highest die = 6".
+export function damageFormula(fight) {
+  // Without Twin the highest die is the total, so it isn't written twice.
+  return `${damageTerms(fight, fight.twin)} = ${attackDamage(fight)}`;
+}
 
 export function attack(fight, rng = Math.random) {
   if (fight.over) return fight;
   const dealt = attackDamage(fight);
+  const formula = damageTerms(fight);
   const afterBlow = Math.max(0, fight.shadowHealth - dealt);
-  if (!afterBlow) return { ...fight, twin: false, shadowHealth: 0, over: 'win', last: wonAtOnce(dealt) };
+  if (!afterBlow) return { ...fight, twin: false, shadowHealth: 0, over: 'win', last: { ...wonAtOnce(dealt), formula } };
   const { dice, plus } = LEVELS[fight.level];
   const shadowDice = roll(rng, dice); // rolled before the player's new dice
   const hit = sum(shadowDice) + plus;
@@ -211,7 +233,7 @@ export function attack(fight, rng = Math.random) {
   const next = {
     ...fight, shadowHealth, health, twin: false,
     stone: false, haze: blocked && fight.haze, mirror: blocked && fight.mirror,
-    last: { dealt, taken, blocked, shadowDice, plus, ...(halved && { halved }), ...(mirrored && { mirrored }) },
+    last: { dealt, formula, taken, blocked, shadowDice, plus, ...(halved && { halved }), ...(mirrored && { mirrored }) },
   };
   if (!health) return { ...next, over: 'lose' }; // even if Mirror would have finished the Shadow
   if (!shadowHealth) return { ...next, over: 'win' };
@@ -277,12 +299,6 @@ export function brew(progress, potion) {
 export function spendPotion(progress, potion) {
   if (!(progress.potions[potion] > 0)) return progress;
   return { ...progress, potions: { ...progress.potions, [potion]: progress.potions[potion] - 1 } };
-}
-
-// Adds a potion to the ones chosen for a fight, if the limit and the inventory allow it.
-export function addPick(progress, picks, potion) {
-  const chosen = picks.filter(p => p === potion).length;
-  return picks.length < MAX_POTIONS && chosen < progress.potions[potion] ? [...picks, potion] : picks;
 }
 
 // Returns { progress, reward }; reward is null if the place was already won.

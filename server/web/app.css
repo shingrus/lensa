@@ -53,7 +53,6 @@ button:disabled { cursor: default; }
 #base-btn.ready::after { content: ''; position: absolute; top: -2px; right: -2px; width: 12px; height: 12px;
   border-radius: 50%; border: 2px solid #fff; background: #2fbf71; }
 .potion button { margin: 0; flex: none; }
-.stepper { display: flex; align-items: center; gap: 10px; }
 
 .battle { position: fixed; z-index: 20; inset: 0; display: flex; justify-content: center; align-items: flex-end; box-sizing: border-box;
   background: rgba(20,30,40,.55); padding: calc(8px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left)); }
@@ -68,14 +67,10 @@ button:disabled { cursor: default; }
 .level .track { height: 8px; }
 .level .fill { background: var(--accent); }
 .active { margin-top: 8px; font-weight: 700; font-size: 13px; color: #4b5563; }
-.potions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
-.potions button { display: block; width: 100%; padding: 8px 4px; }
+.potions { display: grid; gap: 8px; }
+.potions button { display: block; width: 100%; padding: 8px 2px; font-size: 14px; }
 .potions small { display: block; margin-top: 2px; text-align: center; font-size: 11px; line-height: 1.2; }
-/* The list of potions scrolls; Start fight stays below it. */
-.battle-card.picking { display: flex; flex-direction: column; }
-.picking > * { flex: none; }
-.picking > .pick-list { flex: 0 1 auto; min-height: 88px; overflow-y: auto; overscroll-behavior: contain; margin-top: 8px; }
-.message { margin: 8px 0; min-height: 1.4em; font-size: 14px; }
+.message { margin: 8px 0; min-height: 2.8em; font-size: 14px; line-height: 1.4; }
 .dice { display: grid; grid-template-columns: repeat(3, 80px); justify-content: center; gap: 16px; }
 button.die { position: relative; min-width: 0; aspect-ratio: 1; margin: 0; padding: 0; background: none; color: var(--ink); }
 .face { position: absolute; inset: 0; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; align-items: center;
@@ -84,7 +79,7 @@ button.die { position: relative; min-width: 0; aspect-ratio: 1; margin: 0; paddi
 .left { margin: 4px auto 0; width: max-content; padding: 0 8px; border-radius: 8px; font-size: 12px; font-weight: 700; }
 .die.target .face { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent); }
 .combo { margin: 10px 0 2px; text-align: center; font-weight: 700; }
-.combos { margin-bottom: 4px; text-align: center; font-size: 12px; opacity: .75; }
+.formula { margin-bottom: 4px; text-align: center; white-space: nowrap; font-size: 17px; font-variant-numeric: tabular-nums; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .actions button { flex: 1; }
 .numbers { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }

@@ -55,7 +55,7 @@ collect an ingredient, brew a potion, use it in a harder fight.
 
 ### Potions
 
-Bring up to 3 into a fight. The same potion can be brought more than once.
+All the potions you own come into every fight, and any number can be used in one.
 
 In recipe book order:
 
@@ -95,12 +95,14 @@ A potion is gone when you use it, even if you lose, leave or refresh. Unused one
 | Decision | Why |
 | --- | --- |
 | 3 dice instead of the first version's 5 | Requested after the first version. Two dice could only make a pair or nothing |
+| All potions come along to every fight | One screen less before each fight; choosing which to use happens in the fight |
 | Tapping a die rerolls it at once | Quicker than choosing dice and pressing a button. Each die has its own 2 rerolls, so rerolling one never costs another |
 | A pair of 1s does 2 damage, even next to a 6 | The simplest reading of the damage table |
 | The monster is drawn from the place's coordinates | Everyone sees the same one, with nothing to store |
 | The Shadow rolls dice | So its hits aren't always the same |
 | Only one of Stone, Haze, Mirror or Twin active at a time | Otherwise the second would be wasted |
 | Recipe pieces drop for the first 3 unfinished recipes in book order | Recipes arrive a few at a time, simple ones first, instead of 11 half-finished ones |
+| Players have levels and an XP bar | Requested after the first version, to show progress between fights. Each level adds a little health, so it also helps with harder Shadows |
 | New games start with 2 Herb | A Tonic can be brewed before the first fight, so brewing is found early |
 | Wind and Stone need 2 pieces, down from 3 | With many more recipes to find, each comes sooner |
 | Real location by default, Test walk optional | Players should see where they really are. Test walk is for playing at a desk |
