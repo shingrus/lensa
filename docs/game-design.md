@@ -221,19 +221,57 @@ players will win a bit less often.
 - **Problem: choices are almost automatic.** "Keep the matching dice, reroll another" wins 67% where
   perfect play wins 68%. The game rewards luck, not thinking.
 
+## Long-term goal: light your city
+
+**Not built yet.** Levels end at 20, which takes about 110 fights: a weekend for a keen player, about
+3 weeks at a few fights a day. The map doesn't end, so the long-term goal is to light it.
+
+### Territory map
+
+When you zoom out, the map is divided into squares of about 400 m, and each glows by how much of it
+you have lit: dark for nothing, dim to bright for some places, gold when every place is lit.
+
+- Squares come first, because they work everywhere at once.
+- Named districts ("Altstadt: 37 of 210 lit") come later. They need district borders from OpenStreetMap.
+- The page needs to ask the server how many places each square has, a small server change.
+
+### Achievements
+
+| Achievement | For |
+| --- | --- |
+| First light | lighting your first place |
+| Lamplighter | 10, 50, 100, 500 places lit |
+| Golden square | every place in one square lit |
+| Beacon | one place at light level 10, then 22 |
+| Fountain keeper, and the like | 10 places of one type lit: fountains, churches, parks, cafés |
+| Giant slayer | beating a "Very hard" Shadow |
+| Bare hands | winning without potions |
+| Alchemist | all 13 recipes found |
+
+### "My light" screen
+
+Places lit, golden squares, your brightest place, and your achievements.
+
 ## Still to decide
 
 1. How to make choices matter. Options: rerolls for the whole fight instead of per turn; hand upgrades
    found on the map; Shadows with weaknesses.
 2. The "try your luck" fight against a Shadow 3 or more levels above you, and its prize. Not built.
-3. Whether a new Shadow should take time to appear after a win. Now it is there at once.
+3. Whether a new Shadow should take time to appear after a win. Now it is there at once, so nothing
+   limits real fights. One real fight per place per day would tie progress to walking: about a month
+   to level 20 with 5 to 10 places on a daily route.
 4. Potions have fixed numbers (Tonic heals 6, Thunder does 20), which become weak at high levels.
 5. The level and Shadow tables, XP and practice rewards are first guesses from simulation, not yet played.
 6. A reward for level 20.
 
 ## Maybe later
 
-- Progress saved to the player's account in Postgres, if the loop turns out to be fun.
-- Fights checked by the server. Needed before anything multiplayer.
+- Factions holding territory against each other, the original idea of Lensa and the strongest long-term
+  goal. Accounts and the server exist, but the game doesn't use them yet. It needs, in this order:
+  progress saved to the player's account in Postgres, fights run by the server so they can't be faked,
+  then shared territory.
+- Saving progress to accounts also lets us measure whether players come back, which comes before any
+  thinking about money.
+- A daily goal with a streak, for the habit.
 - Left out of the prototype on purpose: factions, gardens, seeds, light paths, energy, gold, multiplayer,
   sound, final art, iOS.
