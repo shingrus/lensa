@@ -14,10 +14,11 @@
 # A build that fails its check is removed and remembered in state/bad.sha256; it is never tried again.
 # Postgres not ready, or a failed "nginx -t" or reload, is not the build's fault: not marked bad.
 # Pings: HC_PING_URL on success, HC_PING_URL/fail on failure (the URL is never printed).
+# Pushes (NTFY_URL, an ntfy.sh topic, never printed): a new build went live, or a build was marked bad.
 #
 # Overrides for tests only (a real run needs none): BASE_URL, INSTALL_DIR, STATE_DIR, LOCK_FILE,
 # SYSTEMCTL, SERVICE_RUNNER (command prefix that runs the new binary unprivileged), HEALTH_WAIT,
-# NGINX, PG_ISREADY, LIVE_LINK, UPSTREAM_DIR, HEALTH_HOST, DRAIN, TIMEOUT.
+# NGINX, PG_ISREADY, LIVE_LINK, UPSTREAM_DIR, HEALTH_HOST, DRAIN, TIMEOUT, NOTIFY_TIMEOUT.
 set -euo pipefail
 
 GITHUB_REPO="${GITHUB_REPO:-shingrus/lensa}"
@@ -38,21 +39,45 @@ RELEASES="$INSTALL_DIR/releases"
 # Long: the server runs migrations before it listens, and they can re-rank every place.
 HEALTH_WAIT="${HEALTH_WAIT:-300}"
 DRAIN="${DRAIN:-10}"
+NOTIFY_TIMEOUT="${NOTIFY_TIMEOUT:-10}"
 
 log() {
     printf '%s %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$*"
 }
 
-# ping_hc [/fail]: a ping failure only logs, and never shows the URL.
-ping_hc() {
-    [[ -n "${HC_PING_URL:-}" ]] || return 0
-    local url="${HC_PING_URL}${1:-}"
+# curl_secret URL [CURL_OPTION...]: curl to a URL that is a secret. The response body and errors are
+# dropped.
+curl_secret() {
+    local url="$1"
+    shift
     url="${url//\\/\\\\}"
     url="${url//\"/\\\"}"
     # On stdin: arguments are visible to every user in the process list.
-    printf 'url = "%s"\n' "$url" |
-        curl -fsS -m 10 --retry 3 --retry-max-time 20 -o /dev/null -K - >/dev/null 2>&1 ||
+    printf 'url = "%s"\n' "$url" | curl -fsS -o /dev/null "$@" -K - 2>/dev/null
+}
+
+# ping_hc [/fail]: a ping failure only logs, and never shows the URL.
+ping_hc() {
+    [[ -n "${HC_PING_URL:-}" ]] || return 0
+    curl_secret "${HC_PING_URL}${1:-}" -m 10 --retry 3 --retry-max-time 20 >/dev/null ||
         log "warning: health ping failed"
+    return 0
+}
+
+# notify TAG MESSAGE: one ntfy.sh push (NTFY_URL empty: nothing). A failure only logs. One attempt
+# only: a retry after a timeout could send it twice. NTFY_URL must be https:// (plain
+# http://127.0.0.1:<port>/ is allowed for the tests).
+notify() {
+    [[ -n "${NTFY_URL:-}" ]] || return 0
+    if [[ ! "$NTFY_URL" =~ ^(https://|http://127\.0\.0\.1:[0-9]+/) ]]; then
+        log "warning: notification failed: NTFY_URL must start with https://"
+        return 0
+    fi
+    local code
+    # A redirect is not an error to curl -f, so the status is checked too.
+    code="$(curl_secret "$NTFY_URL" -m "$NOTIFY_TIMEOUT" -w '%{http_code}' \
+        -H "Title: Lensa" -H "Tags: $1" --data-binary "$2")" || code=""
+    [[ "$code" == 2?? ]] || log "warning: notification failed"
     return 0
 }
 
@@ -126,12 +151,16 @@ give_up() {
 }
 
 hex=""
-# fail_build: remember the bad build, alert, stop.
+# fail_build NAME: remember the bad build, alert, stop. A marked build is not tried again, so the push
+# is sent once.
 fail_build() {
     printf '%s\n' "$hex" >"$STATE_DIR/bad.sha256.tmp"
     mv -f "$STATE_DIR/bad.sha256.tmp" "$STATE_DIR/bad.sha256"
     ping_hc /fail
     handled=1
+    local old="no old version is running"
+    if "$SYSTEMCTL" is-active --quiet "$(unit "$live")"; then old="the old one keeps running"; fi
+    notify warning "New version failed its check and was not installed; $old: $1"
     exit 1
 }
 
@@ -257,7 +286,7 @@ chmod 0755 "$work/lensa"
 if ! expected="$($TIMEOUT -k 5 10 $SERVICE_RUNNER env -i PATH=/usr/bin:/bin "$work/lensa" -version 2>/dev/null 9>&-)" || [[ -z "$expected" ]]; then
     rm -rf "$work"
     log "error: the new binary ${hex:0:12} cannot print its version (or took more than 10 s)"
-    fail_build
+    fail_build "${hex:0:12}"
 fi
 
 dir="$RELEASES/$hex"
@@ -277,8 +306,9 @@ if [[ "$(readlink "$live_slot" 2>/dev/null || true)" == "releases/$hex" ]]; then
     "$SYSTEMCTL" stop "$(unit "$idle")" || log "warning: could not stop $(unit "$idle")"
     record_installed
     ping_hc
-    log "release ${hex:0:12} is already live on $live"
     handled=1
+    notify rocket "New version is live: $expected"
+    log "release ${hex:0:12} is already live on $live"
     exit 0
 fi
 old_idle="$(readlink "$idle_slot" 2>/dev/null || true)"
@@ -317,7 +347,7 @@ else
     if ! postgres_ready || [[ "$(postgres_started)" != "$pg_before" ]]; then
         give_up "Postgres stopped or restarted, the build is not marked bad"
     fi
-    fail_build
+    fail_build "$expected"
 fi
 
 # nginx_fail MESSAGE: put the link back, stop the idle instance; the build is not marked bad.
@@ -361,9 +391,10 @@ while IFS= read -r d; do
     n=$((n + 1))
     ((n <= 3)) && continue
     [[ "$keep" == *" $d "* ]] && continue
-    rm -rf "${RELEASES:?}/${d:?}"
+    rm -rf "${RELEASES:?}/${d:?}" || log "warning: could not remove the old release ${d:0:12}"
 done < <(ls -1t "$RELEASES")
 ping_hc
-log "live: $idle (version $expected)"
 handled=1
+notify rocket "New version is live: $expected"
+log "live: $idle (version $expected)"
 exit 0

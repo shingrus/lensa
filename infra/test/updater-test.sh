@@ -29,7 +29,7 @@ trap cleanup EXIT
 mkdir -p "$T/release" "$T/stubs"
 
 cat >"$T/http.py" <<'PY'
-import http.server, os, sys
+import http.server, os, sys, time
 root = sys.argv[1]
 class H(http.server.SimpleHTTPRequestHandler):
     def __init__(s, *a): super().__init__(*a, directory=root)
@@ -38,6 +38,17 @@ class H(http.server.SimpleHTTPRequestHandler):
         if s.path.startswith("/hc/"):
             s.send_response(200); s.end_headers(); return
         super().do_GET()
+    def do_POST(s):
+        body = s.rfile.read(int(s.headers.get("Content-Length", 0))).decode()
+        with open(os.environ["T"] + "/posts", "a") as f:
+            f.write("|".join([s.path, s.headers.get("Title", ""), s.headers.get("Tags", ""), body]) + "\n")
+        # /slow/ answers late (after the updater's time limit), /redirect/ and /missing/ with non-2xx.
+        if s.path.startswith("/slow/"): time.sleep(3)
+        try:
+            s.send_response({"/redirect/": 302, "/missing/": 404}.get(s.path[:s.path.find("/", 1) + 1], 200))
+            s.end_headers()
+        except OSError:
+            pass
     def log_message(s, *a): pass
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
 with open(os.environ["T"] + "/port.tmp", "w") as f: f.write(str(srv.server_port))
@@ -131,6 +142,12 @@ cat >"$T/stubs/curl" <<STUB
 echo "\$*" >>"\$T/sys/curl_args"
 exec $(command -v curl) "\$@"
 STUB
+# rm wrapper: fails for the one path named in sys/rm_fails.
+cat >"$T/stubs/rm" <<'STUB'
+#!/usr/bin/env bash
+if [[ -e "$T/sys/rm_fails" && "${!#}" == "$(cat "$T/sys/rm_fails")" ]]; then exit 1; fi
+exec /usr/bin/rm "$@"
+STUB
 chmod +x "$T/stubs/"*
 
 # publish VERSION MODE: a fake binary as the release asset, with its checksum.
@@ -172,13 +189,16 @@ fresh() {
     HEALTH_WAIT=4
     DRAIN=0
     PING="$URL/hc/PINGSECRET"
+    NTFY="$URL/ntfy/TOPICSECRET"
+    NOTIFY_TIMEOUT=10
 }
 
 # run: one updater run; sets rc and OUT.
 run() {
     : >"$T/requests"
+    : >"$T/posts"
     OUT="$(env -i PATH="$T/stubs:$PATH" T="$T" \
-        DOMAIN="$DOMAIN" SMTP_URL="$SMTP_URL" HC_PING_URL="$PING" \
+        DOMAIN="$DOMAIN" SMTP_URL="$SMTP_URL" HC_PING_URL="$PING" NTFY_URL="$NTFY" NOTIFY_TIMEOUT="$NOTIFY_TIMEOUT" \
         BASE_URL="$URL" INSTALL_DIR="$T/opt" STATE_DIR="$T/state" LOCK_FILE="$T/lock" \
         LIVE_LINK="$T/nginx/live.conf" UPSTREAM_DIR="$T/nginx/upstreams" \
         SYSTEMCTL="$T/stubs/systemctl" NGINX="$T/stubs/nginx" PG_ISREADY="$T/stubs/pg_isready" \
@@ -216,7 +236,14 @@ not() { ! "$@"; }
 pinged_fail() { grep -qx '/hc/PINGSECRET/fail' "$T/requests"; }
 pinged_ok() { grep -qx '/hc/PINGSECRET' "$T/requests"; }
 downloaded() { grep -qx '/lensa-linux-amd64' "$T/requests"; }
-secrets_hidden() { ! grep -qE 'PINGSECRET|SMTPSECRET' "$T/output.all"; }
+secrets_hidden() { ! grep -qE 'PINGSECRET|SMTPSECRET|TOPICSECRET' "$T/output.all"; }
+# pushed TAG MESSAGE: the run sent exactly this one push.
+pushed() { [[ "$(cat "$T/posts")" == "/ntfy/TOPICSECRET|Lensa|$1|$2" ]]; }
+quiet() { [[ ! -s "$T/posts" ]]; }
+FAILED="New version failed its check and was not installed; the old one keeps running:"
+NO_OLD="New version failed its check and was not installed; no old version is running:"
+posts() { wc -l <"$T/posts"; }
+warned() { grep -q "warning: notification failed" <<<"$OUT"; }
 
 # A good v1 as the starting point of most cases.
 installed_v1() {
@@ -240,8 +267,10 @@ check "serves v1" serves 8081 v1
 check "enabled" test -e "$T/sys/enabled.8081"
 check "recorded" test -s "$T/state/installed.sha256"
 check "success ping" pinged_ok
+check "one push with the version" pushed rocket "New version is live: v1"
+check "topic not in curl's arguments" not grep -q TOPICSECRET "$T/sys/curl_args"
 check "-version ran" test -s "$T/version-env"
-check "-version got none of the settings" not grep -qE 'SMTP|HC_PING|DOMAIN' "$T/version-env"
+check "-version got none of the settings" not grep -qE 'SMTP|HC_PING|NTFY|TOPICSECRET|DOMAIN' "$T/version-env"
 check "secrets hidden" secrets_hidden
 check "ping URL not in curl's arguments" not grep -q PINGSECRET "$T/sys/curl_args"
 check "-version did not get the lock" not grep -qx lock "$T/version-env"
@@ -259,12 +288,14 @@ check "serves v2" serves 8080 v2
 check "old instance stopped" down 8081
 check "new enabled" test -e "$T/sys/enabled.8080"
 check "old disabled" test ! -e "$T/sys/enabled.8081"
+check "one push" pushed rocket "New version is live: v2"
 
 t "same build is a no-op"
 : >"$T/sys/calls"
 run
 check "exit 0" test "$rc" = 0
 check "no download" not downloaded
+check "no push" quiet
 check "no restart" not grep -q restart "$T/sys/calls"
 
 t "no release"
@@ -296,7 +327,11 @@ run
 check "exit 1" test "$rc" = 1
 check "marked" marked
 check "fail ping" pinged_fail
+check "one push with the hash" pushed warning "$FAILED $(cut -c1-12 "$T/state/bad.sha256")"
+check "topic not in curl's arguments" not grep -q TOPICSECRET "$T/sys/curl_args"
 untouched
+run
+check "next run: no push" quiet
 
 t "failed health check"
 installed_v1
@@ -305,8 +340,10 @@ run
 check "exit 1" test "$rc" = 1
 check "marked" marked
 check "fail ping" pinged_fail
+check "one push with the version" pushed warning "$FAILED v2"
 untouched
 run
+check "not retried: no push" quiet
 check "not retried: exit 0" test "$rc" = 0
 check "not retried: no download" not downloaded
 check "not retried: fail ping" pinged_fail
@@ -324,6 +361,7 @@ check "exit 1" test "$rc" = 1
 check "not marked" not marked
 check "no download" not downloaded
 check "fail ping" pinged_fail
+check "no push" quiet
 untouched
 
 t "health failure while Postgres goes down"
@@ -333,6 +371,7 @@ run
 check "exit 1" test "$rc" = 1
 check "not marked" not marked
 check "fail ping" pinged_fail
+check "no push" quiet
 untouched
 
 t "crash loop fails early"
@@ -357,6 +396,7 @@ check "fail ping" pinged_fail
 check "link restored" live_is 8081
 check "v1 still serves" serves 8081 v1
 check "idle stopped" down 8080
+check "no push" quiet
 rm -f "${T:?}/sys/nginx_bad"
 run
 check "retried later" serves 8080 v2
@@ -380,6 +420,7 @@ check "idle disabled" test ! -e "$T/sys/enabled.8081"
 check "idle stopped" down 8081
 check "nginx reloaded" grep -qx 'reload nginx' "$T/sys/calls"
 check "recorded" test -s "$T/state/installed.sha256"
+check "one push" pushed rocket "New version is live: v2"
 
 t "missing settings"
 for missing in DOMAIN SMTP_URL; do
@@ -413,6 +454,126 @@ PING=http://127.0.0.1:1/hc/PINGSECRET
 run
 check "warned" grep -q "health ping failed" <<<"$OUT"
 check "secrets hidden" secrets_hidden
+
+t "bad first install says no old version is running"
+fresh
+publish v1 unhealthy
+run
+check "one push" pushed warning "$NO_OLD v1"
+
+t "bad build while the old instance is disabled and stopped"
+installed_v1
+"$T/stubs/systemctl" disable lensa@8081
+"$T/stubs/systemctl" stop lensa@8081
+publish v2 unhealthy
+run
+check "exit 1" test "$rc" = 1
+check "still stopped" down 8081
+check "one push" pushed warning "$NO_OLD v2"
+
+t "empty NTFY_URL sends nothing"
+fresh
+publish v1 good
+NTFY=""
+run
+check "exit 0" test "$rc" = 0
+check "no push" quiet
+check "no warning" not grep -q "notification failed" <<<"$OUT"
+publish v2 unhealthy
+run
+check "bad build: no push" quiet
+
+t "unreachable ntfy does not change the result"
+fresh
+publish v1 good
+NTFY=http://127.0.0.1:1/TOPICSECRET
+run
+check "exit 0" test "$rc" = 0
+check "installed" serves 8081 v1
+check "recorded" test -s "$T/state/installed.sha256"
+check "warned" warned
+check "secrets hidden" secrets_hidden
+
+t "slow ntfy gets exactly one post"
+fresh
+publish v1 good
+NTFY="$URL/slow/TOPICSECRET"
+NOTIFY_TIMEOUT=1
+run
+check "exit 0" test "$rc" = 0
+check "one post" test "$(posts)" = 1
+check "warned" warned
+check "secrets hidden" secrets_hidden
+
+t "a redirect or an error status is a failure"
+for path in redirect missing; do
+    fresh
+    publish v1 good
+    NTFY="$URL/$path/TOPICSECRET"
+    run
+    check "$path: exit 0" test "$rc" = 0
+    check "$path: one post" test "$(posts)" = 1
+    check "$path: warned" warned
+    check "$path: secrets hidden" secrets_hidden
+done
+
+t "NTFY_URL without https:// sends nothing"
+for url in "${URL/127.0.0.1/localhost}/ntfy/TOPICSECRET" ntfy.sh/TOPICSECRET; do
+    fresh
+    publish v1 good
+    NTFY=$url
+    run
+    check "exit 0" test "$rc" = 0
+    check "no push" quiet
+    check "warned" warned
+    check "secrets hidden" secrets_hidden
+done
+
+# term_during_push: TERM the updater while the server is still holding its push.
+term_during_push() {
+    NTFY="$URL/slow/TOPICSECRET"
+    : >"$T/posts"
+    (
+        for ((i = 0; i < 200; i++)); do
+            [[ -s "$T/posts" ]] && break
+            sleep 0.1
+        done
+        pkill -TERM -f "^bash $UPDATER"
+    ) &
+    run
+    check "stopped with 143" test "$rc" = 143
+    check "no unexpected failure" not grep -q "unexpected failure" <<<"$OUT"
+}
+
+t "TERM during the success push"
+fresh
+publish v1 good
+term_during_push
+check "no fail ping" not pinged_fail
+check "recorded" test -s "$T/state/installed.sha256"
+
+t "TERM during the failure push"
+installed_v1
+publish v2 unhealthy
+term_during_push
+check "one fail ping" test "$(grep -c '/fail$' "$T/requests")" = 1
+untouched
+
+t "a failing cleanup of old releases only warns"
+installed_v1
+publish v2 good
+run
+publish v3 good
+run
+mkdir "$T/opt/releases/old"
+touch -d 2000-01-01 "$T/opt/releases/old"
+echo "$T/opt/releases/old" >"$T/sys/rm_fails"
+publish v4 good
+run
+check "exit 0" test "$rc" = 0
+check "warned" grep -q "could not remove the old release old" <<<"$OUT"
+check "success ping" pinged_ok
+check "one push" pushed rocket "New version is live: v4"
 
 t "killed during the health check"
 installed_v1
@@ -471,6 +632,7 @@ run
 check "nonzero exit" test "$rc" != 0
 check "fail ping" pinged_fail
 committed
+check "not recorded: no push" quiet
 rmdir "$T/state/installed.sha256.tmp"
 finished_by_next_run
 
@@ -481,6 +643,7 @@ run
 check "exit 1" test "$rc" = 1
 check "not marked" not marked
 check "fail ping" pinged_fail
+check "no push" quiet
 untouched
 
 t "enable fails"
@@ -491,6 +654,7 @@ run
 check "exit 1" test "$rc" = 1
 check "not marked" not marked
 check "fail ping" pinged_fail
+check "no push" quiet
 untouched
 
 t "TERM right after the link is moved"

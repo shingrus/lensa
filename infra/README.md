@@ -48,9 +48,15 @@ Until the settings and the certificate are complete, the site is off and nginx a
 | `MAIL_FROM` | Sender, e.g. `Lensa <login@example.com>` |
 | `APPLE_APP_ID` | For iOS Universal Links |
 | `POIS_PER_TILE` | Places shown per map tile |
-| `HC_PING_URL` | Optional healthchecks.io ping URL for the updater |
+| `HC_PING_URL` | Optional healthchecks.io ping URL for the updater (not for ntfy) |
+| `NTFY_URL` | Optional ntfy.sh topic URL for pushes to your phone; must start with `https://`. The topic name is a secret |
 
 After a change, run `init-lensa.sh` again: it restarts the live instance and rechecks the site.
+
+With `NTFY_URL` set, you get a push when a new version goes live and when one fails its check and is
+not installed. Nothing is sent for runs that change nothing, or when Postgres, nginx or something else
+on the server stops an update. The env file is never overwritten, so on an installed VM add the
+`NTFY_URL` line yourself, then `git pull` and run `init-lensa.sh` once to get the new updater.
 
 ## Release
 
@@ -108,7 +114,7 @@ instead. Do not lower the error log level on a server with real users.
 ## Not covered
 
 - **There are no database backups yet.** A nightly backup to Cloudflare R2 is planned.
-- Alerts, apart from the optional updater ping (nothing checks the site from outside).
+- Alerts, apart from the optional updater ping and pushes (nothing checks the site from outside).
 - Renewal of the Cloudflare Origin certificate.
 - Ubuntu upgrades and reboots.
 - A second VM or failover.
