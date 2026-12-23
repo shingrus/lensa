@@ -16,8 +16,8 @@ const stocked = () => ({ ...g.newProgress(), ingredients: { herb: 2, water: 2, s
 
 test('every damage row', () => {
   const rows = [
-    [[1, 2, 4], 'Nothing', 4], // not a straight
-    [[6, 3, 1], 'Nothing', 6],
+    [[1, 2, 4], 'Highest die', 4], // not a straight
+    [[6, 3, 1], 'Highest die', 6],
     [[1, 1, 6], 'Pair', 2],
     [[5, 2, 5], 'Pair', 10],
     [[3, 6, 6], 'Pair', 12],
@@ -302,7 +302,7 @@ test('the damage formula for every row, with and without Twin', () => {
     [[5, 1, 5], '5 + 5 = 10', '(5 + 5) × 2 = 20'],
     [[4, 5, 3], '(3 + 4 + 5) × 2 = 24', '(3 + 4 + 5) × 2 × 2 = 48'],
     [[6, 6, 6], '(6 + 6 + 6) × 3 = 54', '(6 + 6 + 6) × 3 × 2 = 108'],
-    [[2, 6, 4], 'highest die = 6', 'highest die 6 × 2 = 12'],
+    [[2, 6, 4], '6', '6 × 2 = 12'],
   ];
   for (const [dice, plain, doubled] of rows) {
     assert.equal(g.damageFormula(withDice(1, dice)), plain);
@@ -315,7 +315,7 @@ test('the damage formula always ends in the attack damage', () => {
   for (const a of six) for (const b of six) for (const c of six) for (const twin of [false, true]) {
     const fight = { ...withDice(1, [a, b, c]), twin };
     const formula = g.damageFormula(fight);
-    assert.equal(Number(formula.split('= ')[1]), g.attackDamage(fight), formula);
+    assert.equal(Number(formula.split('= ').at(-1)), g.attackDamage(fight), formula);
   }
 });
 

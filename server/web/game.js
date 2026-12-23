@@ -109,7 +109,7 @@ export function score(dice) {
   if (low === high) return result('Three of a kind', sum(dice) * MULTIPLIERS.three);
   if (low === mid || mid === high) return result('Pair', mid * 2 * MULTIPLIERS.pair);
   if (mid === low + 1 && high === mid + 1) return result('Straight', sum(dice) * MULTIPLIERS.straight);
-  return result('Nothing', high);
+  return result('Highest die', high);
 }
 
 // --- fight ---
@@ -194,13 +194,13 @@ export function usePotion(fight, potion, options = {}, rng = Math.random) {
 export const attackDamage = fight => score(fight.dice).damage * (fight.twin ? TWIN_FACTOR : 1);
 
 // The sum behind attackDamage for the dice on the table, such as "(3 + 4 + 5) × 2", without the result.
-// With nothing it names the highest die, and its number only if `die` is given.
-function damageTerms(fight, die) {
+// Without a combination it is the words "highest die", which damageFormula swaps for the number.
+function damageTerms(fight) {
   const dice = [...fight.dice].sort((a, b) => a - b);
   const { name } = score(dice);
   const twin = fight.twin ? [TWIN_FACTOR] : [];
   const times = factors => factors.map(n => ` × ${n}`).join('');
-  if (name === 'Nothing') return `highest die${die ? ` ${dice[2]}` : ''}${times(twin)}`;
+  if (name === 'Highest die') return `highest die${times(twin)}`;
   const [counted, multiplier] = name === 'Pair' ? [[dice[1], dice[1]], MULTIPLIERS.pair]
     : [dice, name === 'Straight' ? MULTIPLIERS.straight : MULTIPLIERS.three];
   const factors = [...(multiplier === 1 ? [] : [multiplier]), ...twin];
@@ -208,10 +208,12 @@ function damageTerms(fight, die) {
   return factors.length ? `(${added})${times(factors)}` : added;
 }
 
-// Such as "(3 + 4 + 5) × 2 = 24", or "highest die = 6".
+// Such as "(3 + 4 + 5) × 2 = 24", "6 × 2 = 12", or just "6".
 export function damageFormula(fight) {
-  // Without Twin the highest die is the total, so it isn't written twice.
-  return `${damageTerms(fight, fight.twin)} = ${attackDamage(fight)}`;
+  const terms = damageTerms(fight).replace('highest die', score(fight.dice).damage);
+  const total = `${attackDamage(fight)}`;
+  // A highest die without Twin is already the total, so it isn't written twice.
+  return terms === total ? total : `${terms} = ${total}`;
 }
 
 export function attack(fight, rng = Math.random) {

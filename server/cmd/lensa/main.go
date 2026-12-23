@@ -102,7 +102,7 @@ func loadDotEnv(path string) {
 }
 
 func withDB(ctx context.Context, fn func(*api.Server) error) error {
-	perTile, err := strconv.Atoi(env("POIS_PER_TILE", "5"))
+	perTile, err := strconv.Atoi(env("POIS_PER_TILE", "7"))
 	if err != nil || perTile < 1 {
 		return errors.New("POIS_PER_TILE must be a positive number")
 	}

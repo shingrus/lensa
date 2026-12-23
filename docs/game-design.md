@@ -32,7 +32,7 @@ collect an ingredient, brew a potion, use it in a harder fight.
 
 | Roll | Damage |
 | --- | --- |
-| Nothing | highest die |
+| No combination | highest die |
 | Pair | sum of the pair |
 | Straight (three in a row) | sum x 2 |
 | Three of a kind | sum x 3 |
@@ -108,6 +108,7 @@ A potion is gone when you use it, even if you lose, leave or refresh. Unused one
 | Real location by default, Test walk optional | Players should see where they really are. Test walk is for playing at a desk |
 | Progress is saved only in the browser | No server changes were wanted for the prototype. It doesn't follow you to another device and can be edited to cheat |
 | Sessions stay in Postgres, not Redis | One less service to run, and no speed problem to solve. Look again when there are live features or several servers |
+| Up to 7 places per map tile, raised from 5 | More to do on a walk; about 40% more places in central Munich and London |
 
 ## Balance
 

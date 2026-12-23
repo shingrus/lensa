@@ -101,7 +101,7 @@ landmark, culture, nature, food, civic, sport, transit. Shops and other everyday
 
 ## How many places show
 
-Every place is stored, but the API returns only `POIS_PER_TILE` (default 5) per zoom-16 map tile, about 380 m across
+Every place is stored, but the API returns only `POIS_PER_TILE` (default 7) per zoom-16 map tile, about 380 m across
 in London. Places linked to Wikipedia or Wikidata come first, those named in the most languages leading. The rest are a
 random pick fixed by OSM id, so all players see the same places every time. Change the number
 and restart the server; no reseed is needed.
