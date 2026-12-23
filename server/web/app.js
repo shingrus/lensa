@@ -7,10 +7,10 @@ const COLORS = { landmark: '#ff7a59', culture: '#a66cff', nature: '#2fbf71', foo
 const $ = id => document.getElementById(id);
 const status = t => { $('status').textContent = t || ''; };
 
-let testWalk = true, walkPos = LONDON;
+let testWalk = false, walkPos = LONDON;
 try {
   const saved = JSON.parse(localStorage.getItem(WALK_KEY));
-  if (saved?.test === false) testWalk = false;
+  if (saved?.test === true) testWalk = true;
   const [lon, lat] = saved?.pos ?? [];
   if (Number.isFinite(lon) && Number.isFinite(lat) && Math.abs(lat) <= 90) walkPos = [lon, lat];
 } catch { /* first start, or no storage */ }

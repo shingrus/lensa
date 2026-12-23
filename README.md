@@ -46,7 +46,7 @@ seeded data is untouched; they are skipped if it isn't running).
 
 Open http://localhost:3000. No sign-in is needed, and progress is saved in the browser's `localStorage`.
 
-1. **Walk.** With **Test walk** on (the default), click an empty spot on the map to move there. Turn it off to use GPS.
+1. **Walk.** The game follows your real location by default. To play at a desk, turn on **Test walk** and click an empty spot on the map to move there.
 2. **Fight.** Click a place to see its Shadow and reward. Within 60 m, press Fight. Roll five dice, reroll the ones
    you tap up to twice, then attack. The Shadow hits back if it survives.
 3. **Collect.** A win lights the place on the map and gives an ingredient, and sometimes a recipe piece.
