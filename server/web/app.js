@@ -2,6 +2,7 @@ import { ACTION_RADIUS_M } from './game.js';
 import { initPlay } from './play.js';
 
 const LONDON = [-0.1276, 51.5072];
+const MUNICH = [11.5755, 48.1372]; // Marienplatz
 const WALK_KEY = 'lensa.walk'; // the Test walk switch and where it left the player
 const COLORS = { landmark: '#ff7a59', culture: '#a66cff', nature: '#2fbf71', food: '#ffb020', civic: '#3b82f6', sport: '#ef4b8c', transit: '#6b7280' };
 const $ = id => document.getElementById(id);
@@ -140,6 +141,7 @@ $('test-walk').onchange = e => {
 };
 $('locate').onclick = () => player && map.flyTo({ center: player.getLngLat(), zoom: 17 });
 $('london').onclick = () => map.flyTo({ center: LONDON, zoom: 16 });
+$('munich').onclick = () => map.flyTo({ center: MUNICH, zoom: 16 });
 
 // --- auth ---
 async function refreshMe() {

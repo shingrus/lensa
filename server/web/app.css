@@ -3,7 +3,9 @@ html, body { margin: 0; height: 100%; font-family: ui-rounded, "SF Pro Rounded",
 #map { position: absolute; inset: 0; }
 .panel { position: absolute; top: 12px; left: 12px; width: min(300px, calc(100vw - 24px)); box-sizing: border-box;
   background: var(--card); border-radius: 18px; padding: 14px; box-shadow: 0 6px 24px rgba(0,0,0,.15); }
-.brand { font-weight: 800; font-size: 22px; letter-spacing: .02em; margin-bottom: 8px; }
+.brand-row { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.brand { font-weight: 800; font-size: 22px; letter-spacing: .02em; }
+#level { flex: 1; min-width: 0; }
 form, .row { display: flex; gap: 6px; flex-wrap: wrap; }
 input { flex: 1; min-width: 0; border: 2px solid #cfe3d4; border-radius: 12px; padding: 8px 10px; font: inherit; }
 button { border: 0; border-radius: 12px; padding: 8px 12px; font: inherit; font-weight: 700; background: var(--accent); color: #fff; cursor: pointer; margin-top: 6px; }
@@ -49,13 +51,22 @@ button:disabled { cursor: default; }
 .track { height: 12px; border-radius: 6px; background: #e8ecea; overflow: hidden; }
 .fill { height: 100%; background: #2fbf71; }
 .shadow .fill { background: #6b4fa0; }
+.level .bar-label { font-size: 12px; }
+.level .track { height: 8px; }
+.level .fill { background: var(--accent); }
 .block { margin-top: 8px; font-weight: 700; color: #4b5563; }
 .message { margin: 8px 0; min-height: 1.4em; font-size: 14px; }
-.dice { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
-button.die { min-width: 0; aspect-ratio: 1; margin: 0; padding: 0; font-size: 28px; background: #fff; color: var(--ink); border: 3px solid #cfe3d4; }
-button.die[aria-pressed="true"] { background: var(--accent); border-color: var(--ink); color: #fff; transform: translateY(-4px); }
-button.die.target { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent); }
+.dice { display: grid; grid-template-columns: repeat(3, 80px); justify-content: center; gap: 16px; }
+button.die { position: relative; min-width: 0; aspect-ratio: 1; margin: 0; padding: 0; background: none; color: var(--ink); }
+button.die[aria-disabled="true"] { cursor: default; }
+.face { position: absolute; inset: 0; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; align-items: center;
+  font-size: 40px; line-height: 1; background: #fff; border: 3px solid #cfe3d4; border-radius: 14px; }
+.dots { display: flex; gap: 4px; height: 8px; margin-top: 6px; }
+.dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.die[aria-disabled="true"] .face { opacity: .45; }
+.die.target .face { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent); }
 .combo { margin: 10px 0 2px; text-align: center; font-weight: 700; }
+.combos { margin-bottom: 4px; text-align: center; font-size: 12px; opacity: .75; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .actions button { flex: 1; }
 .numbers { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }

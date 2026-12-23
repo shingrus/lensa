@@ -7,18 +7,21 @@ export const ACTION_RADIUS_M = 60;
 export const PLAYER_HEALTH = 20;
 export const LEVELS = { 1: { health: 30, hit: 5 }, 2: { health: 55, hit: 7 }, 3: { health: 80, hit: 8 } };
 export const LEVEL_SHARE = [50, 35, 15]; // percent of places at level 1, 2, 3
-export const DICE = 5;
+export const DICE = 3;
 export const REROLLS = 2;
-export const STRAIGHT_DAMAGE = 35;
-export const MULTIPLIERS = { three: 1.5, fullHouse: 1.5, four: 2, five: 3 };
+export const MULTIPLIERS = { pair: 1, straight: 2, three: 3 };
 export const MAX_POTIONS = 3; // brought into one fight
 export const PIECES_NEEDED = 3;
 export const PIECE_CHANCE = 0.5;
+export const XP_PER_WIN = { 1: 10, 2: 20, 3: 40 }; // by Shadow level
+export const XP_PER_LEVEL = 30; // going from player level n to n+1 costs n times this
+export const HEALTH_PER_LEVEL = 2;
+export const MAX_LEVEL = 10;
 export const INGREDIENTS = { herb: 'Herb', water: 'Water', stone: 'Stone dust', ink: 'Old ink' };
 export const CATEGORY_INGREDIENT = { nature: 'herb', food: 'water', landmark: 'stone', culture: 'ink' };
 export const POTIONS = {
   fire: { name: 'Fire', needs: ['herb', 'ink'], effect: 'Set one die to any number' },
-  wind: { name: 'Wind', needs: ['herb', 'water'], effect: '1 extra reroll this turn' },
+  wind: { name: 'Wind', needs: ['herb', 'water'], effect: '1 extra reroll for each die this turn' },
   stone: { name: 'Stone', needs: ['stone', 'water'], effect: "Block the Shadow's next hit" },
 };
 export const LOCKED_RECIPES = ['wind', 'stone']; // Fire is known from the start
@@ -62,42 +65,49 @@ export function ingredientFor(place, rng = Math.random) {
   return fixedIngredient(place) ?? pick(Object.keys(INGREDIENTS), rng);
 }
 
+// --- player level ---
+
+// `into` is the XP earned towards the next level and `needed` what that level costs, 0 at the cap.
+export function playerLevel(xp) {
+  let level = 1, into = xp;
+  while (level < MAX_LEVEL && into >= XP_PER_LEVEL * level) into -= XP_PER_LEVEL * level++;
+  return level < MAX_LEVEL ? { level, into, needed: XP_PER_LEVEL * level } : { level, into: 0, needed: 0 };
+}
+
+export const maxHealth = level => PLAYER_HEALTH + HEALTH_PER_LEVEL * (level - 1);
+
 // --- dice ---
 
 const die = rng => 1 + Math.floor(rng() * 6);
 const sum = list => list.reduce((a, b) => a + b, 0);
 
+// Three dice. A straight is any three in a row.
 export function score(dice) {
-  const counts = {};
-  for (const d of dice) counts[d] = (counts[d] || 0) + 1;
-  const groups = Object.entries(counts).map(([face, n]) => ({ face: Number(face), n })).sort((a, b) => b.n - a.n);
-  const [first, second] = groups;
+  const [low, mid, high] = [...dice].sort((a, b) => a - b);
   const result = (name, damage) => ({ name, damage: Math.floor(damage) });
 
-  if (first.n === 5) return result('Five of a kind', sum(dice) * MULTIPLIERS.five);
-  if (first.n === 4) return result('Four of a kind', first.face * 4 * MULTIPLIERS.four);
-  if (first.n === 3 && second.n === 2) return result('Full house', sum(dice) * MULTIPLIERS.fullHouse);
-  const sorted = [...dice].sort().join('');
-  if (sorted === '12345' || sorted === '23456') return result('Straight', STRAIGHT_DAMAGE);
-  if (first.n === 3) return result('Three of a kind', first.face * 3 * MULTIPLIERS.three);
-  if (first.n === 2 && second.n === 2) return result('Two pairs', first.face * 2 + second.face * 2);
-  if (first.n === 2) return result('One pair', first.face * 2);
-  return result('Nothing', Math.max(...dice));
+  if (low === high) return result('Three of a kind', sum(dice) * MULTIPLIERS.three);
+  if (low === mid || mid === high) return result('Pair', mid * 2 * MULTIPLIERS.pair);
+  if (mid === low + 1 && high === mid + 1) return result('Straight', sum(dice) * MULTIPLIERS.straight);
+  return result('Nothing', high);
 }
 
 // --- fight ---
 
 const roll = rng => Array.from({ length: DICE }, () => die(rng));
 
+const fullRerolls = () => Array(DICE).fill(REROLLS); // one allowance for each die
+
 // potions is a list of names, such as ['fire', 'fire', 'wind'].
-export function newFight(level, potions = [], rng = Math.random) {
+export function newFight(level, potions = [], rng = Math.random, playerHealth = PLAYER_HEALTH) {
   return {
     level,
-    health: PLAYER_HEALTH,
+    health: playerHealth,
+    maxHealth: playerHealth,
     shadowHealth: LEVELS[level].health,
     hit: LEVELS[level].hit,
     dice: roll(rng),
-    rerolls: REROLLS,
+    rerolls: fullRerolls(), // left for each die this turn
     potions: potions.slice(0, MAX_POTIONS),
     blocking: false,
     over: null, // 'win' or 'lose'
@@ -105,11 +115,14 @@ export function newFight(level, potions = [], rng = Math.random) {
   };
 }
 
-export function reroll(fight, indexes, rng = Math.random) {
-  const chosen = new Set(indexes);
-  const valid = [...chosen].every(i => Number.isInteger(i) && i >= 0 && i < fight.dice.length);
-  if (fight.over || fight.rerolls < 1 || !chosen.size || !valid) return fight;
-  return { ...fight, rerolls: fight.rerolls - 1, dice: fight.dice.map((d, i) => chosen.has(i) ? die(rng) : d) };
+export function reroll(fight, index, rng = Math.random) {
+  const valid = Number.isInteger(index) && index >= 0 && index < fight.dice.length;
+  if (fight.over || !valid || fight.rerolls[index] < 1) return fight;
+  return {
+    ...fight,
+    dice: fight.dice.map((d, i) => i === index ? die(rng) : d),
+    rerolls: fight.rerolls.map((n, i) => i === index ? n - 1 : n),
+  };
 }
 
 // Fire needs { index, value }. The caller takes the potion out of the inventory (spendPotion).
@@ -121,7 +134,7 @@ export function usePotion(fight, potion, { index, value } = {}) {
     const ok = Number.isInteger(index) && index >= 0 && index < fight.dice.length && Number.isInteger(value) && value >= 1 && value <= 6;
     return ok ? { ...fight, potions, dice: fight.dice.map((d, i) => i === index ? value : d) } : fight;
   }
-  if (potion === 'wind') return { ...fight, potions, rerolls: fight.rerolls + 1 };
+  if (potion === 'wind') return { ...fight, potions, rerolls: fight.rerolls.map(n => n + 1) };
   if (potion === 'stone') return fight.blocking ? fight : { ...fight, potions, blocking: true };
   return fight;
 }
@@ -136,7 +149,7 @@ export function attack(fight, rng = Math.random) {
   const health = Math.max(0, fight.health - taken);
   const next = { ...fight, shadowHealth, health, blocking: false, last: { dealt, taken, blocked } };
   if (!health) return { ...next, over: 'lose' };
-  return { ...next, dice: roll(rng), rerolls: REROLLS };
+  return { ...next, dice: roll(rng), rerolls: fullRerolls() };
 }
 
 // --- progress ---
@@ -147,6 +160,7 @@ export function newProgress() {
     pieces: { wind: 0, stone: 0 },
     potions: { fire: 0, wind: 0, stone: 0 },
     won: {}, // place id -> true
+    xp: 0,
   };
 }
 
@@ -160,6 +174,9 @@ export function restoreProgress(data) {
     }
   }
   for (const [id, won] of Object.entries(data?.won ?? {})) if (won === true) progress.won[id] = true;
+  // Saves from before XP get it for the places already won.
+  progress.xp = Number.isInteger(data?.xp) && data.xp >= 0 ? data.xp
+    : Object.keys(progress.won).reduce((total, id) => total + XP_PER_WIN[shadowLevel(id)], 0);
   return progress;
 }
 
@@ -197,12 +214,15 @@ export function addPick(progress, picks, potion) {
 export function applyWin(progress, place, rng = Math.random) {
   if (isWon(progress, place.id)) return { progress, reward: null };
   const ingredient = ingredientFor(place, rng);
+  const xp = XP_PER_WIN[shadowLevel(place.id)];
   const next = {
     ...progress,
     won: { ...progress.won, [place.id]: true },
     ingredients: { ...progress.ingredients, [ingredient]: progress.ingredients[ingredient] + 1 },
+    xp: progress.xp + xp,
   };
-  const reward = { ingredient, piece: null, newRecipe: null };
+  const { level } = playerLevel(next.xp);
+  const reward = { ingredient, piece: null, newRecipe: null, xp, newLevel: level > playerLevel(progress.xp).level ? level : null };
   const unfinished = LOCKED_RECIPES.filter(r => !knowsRecipe(progress, r));
   if (unfinished.length && rng() < PIECE_CHANCE) {
     reward.piece = pick(unfinished, rng);

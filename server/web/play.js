@@ -2,6 +2,7 @@
 import * as game from './game.js';
 
 const KEY = 'lensa.progress';
+const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const $ = id => document.getElementById(id);
 
 function load() {
@@ -26,17 +27,97 @@ const rewardText = place => {
   return i ? game.INGREDIENTS[i] : 'Random ingredient';
 };
 
+const { pair, straight, three } = game.MULTIPLIERS;
+const comboHint = `Pair ×${pair} · Straight ×${straight} · Three of a kind ×${three}`;
+const fraction = ({ into, needed }) => needed ? into / needed : 1;
+
+function levelBar(xp) {
+  const state = game.playerLevel(xp);
+  const { level, into, needed } = state;
+  return h('div', { class: 'level', role: 'progressbar', 'aria-label': 'Player level',
+    'aria-valuemin': 0, 'aria-valuemax': needed || 1, 'aria-valuenow': needed ? into : 1,
+    'aria-valuetext': needed ? `Level ${level}, ${into} of ${needed} XP` : `Level ${level}, max level` },
+    h('div', { class: 'bar-label' }, h('b', {}, `Level ${level}`), h('span', {}, needed ? `${into} / ${needed} XP` : 'Max level')),
+    h('div', { class: 'track' }, h('div', { class: 'fill', style: `width:${fraction(state) * 100}%` })));
+}
+
+// Fills the win screen's bar from where it was; on a level-up it runs to the end and starts again.
+function fillBar(el, fromXp, toXp) {
+  if (reducedMotion()) return;
+  const from = game.playerLevel(fromXp), to = game.playerLevel(toXp);
+  const width = state => `${fraction(state) * 100}%`;
+  const levelUp = to.level > from.level ? [{ width: '100%', offset: 0.5 }, { width: '0%', offset: 0.5 }] : [];
+  el.querySelector('.fill').animate([{ width: width(from) }, ...levelUp, { width: width(to) }], { duration: 900, easing: 'ease-in-out' });
+}
+
+// --- dice ---
+// A die is a button that stays put, so it can always be tapped, with a face inside it that moves.
+
+function makeDie(onclick) {
+  const num = h('span'), dots = h('span', { class: 'dots' });
+  const face = h('span', { class: 'face' }, num, dots);
+  return { el: h('button', { type: 'button', class: 'die', onclick }, face), face, num, dots, value: null, timers: [] };
+}
+
+// Ends any animation and shows the die's real number.
+function settle(die) {
+  die.timers.forEach(clearTimeout);
+  die.timers = [];
+  die.face.getAnimations().forEach(a => a.cancel());
+  die.num.textContent = die.value;
+}
+
+function drop(die, i) {
+  settle(die);
+  if (reducedMotion()) return;
+  const turn = i % 2 ? 30 : -30;
+  die.face.animate([
+    { transform: `translateY(-90px) rotate(${turn}deg)`, opacity: 0, easing: 'ease-in' },
+    { opacity: 1, offset: 0.2 },
+    { transform: 'translateY(0) rotate(0deg)', offset: 0.65, easing: 'ease-out' },
+    { transform: 'translateY(-10px) rotate(0deg)', offset: 0.82, easing: 'ease-in' },
+    { transform: 'translateY(0) rotate(0deg)' },
+  ], { duration: 360, delay: i * 70, fill: 'backwards' });
+}
+
+// The number on screen stays until near the top of the jump, flickers there, and ends on die.value,
+// which renderFight keeps equal to the fight's, however often the die is tapped.
+function jump(die) {
+  const shown = die.num.textContent;
+  settle(die);
+  if (reducedMotion()) return;
+  die.num.textContent = shown;
+  die.face.animate([
+    { transform: 'translateY(0) rotate(0deg)', easing: 'ease-out' },
+    { transform: 'translateY(-34px) rotate(180deg)', offset: 0.5, easing: 'ease-in' },
+    { transform: 'translateY(0) rotate(360deg)', offset: 0.88 },
+    { transform: 'translateY(-4px) rotate(360deg)', offset: 0.94 },
+    { transform: 'translateY(0) rotate(360deg)' },
+  ], { duration: 400 });
+  die.timers = [130, 180, 230].map(ms => setTimeout(() => { die.num.textContent = 1 + Math.floor(Math.random() * 6); }, ms));
+  die.timers.push(setTimeout(() => { die.timers = []; die.num.textContent = die.value; }, 280));
+}
+
+function pop(die) {
+  settle(die);
+  if (reducedMotion()) return;
+  die.face.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.2)' }, { transform: 'scale(1)' }], { duration: 250 });
+}
+
 // getPlayer returns [lon, lat] or null; onWonChange redraws the map.
 export function initPlay({ getPlayer, onWonChange }) {
   let progress = load();
   let sheet = null; // { type: 'card', place } or { type: 'base' }
-  let battle = null; // { place, step: 'pick' | 'fight', picks, fight, selected, fire, message, reward }
+  let battle = null; // { place, step: 'pick' | 'fight', picks, fight, fire, message, reward, view }
   let lastDistance = ''; // as shown on the open card
 
   function save(next) {
     progress = next;
     try { localStorage.setItem(KEY, JSON.stringify(progress)); } catch { /* play on without saving */ }
   }
+
+  const renderLevel = () => $('level').replaceChildren(levelBar(progress.xp));
+  renderLevel();
 
   // --- card and Base ---
 
@@ -58,7 +139,7 @@ export function initPlay({ getPlayer, onWonChange }) {
       header(placeName(place)),
       h('div', { class: 'msg' }, `${place.kind} · ${place.category}`),
       h('p', {}, h('b', {}, `Shadow level ${level}`), ` · health ${health} · hits for ${hit}`),
-      h('p', {}, `Reward: ${rewardText(place)}`),
+      h('p', {}, `Reward: ${rewardText(place)} · ${game.XP_PER_WIN[level]} XP`),
       won ? h('p', { class: 'won' }, '✨ You have won this place.') : [
         h('div', { class: 'msg' }, distanceText(place)),
         button('Fight', () => startBattle(place), { class: 'wide', disabled: !game.canFight(progress, place, getPlayer()) }),
@@ -82,6 +163,7 @@ export function initPlay({ getPlayer, onWonChange }) {
       button('Reset progress', () => {
         if (!window.confirm('Reset all progress? Wins, ingredients, recipe pieces and potions will be lost.')) return;
         save(game.newProgress());
+        renderLevel();
         onWonChange();
         renderSheet();
       }, { class: 'ghost wide' }),
@@ -108,9 +190,10 @@ export function initPlay({ getPlayer, onWonChange }) {
   }
 
   function beginFight() {
+    const health = game.maxHealth(game.playerLevel(progress.xp).level);
     Object.assign(battle, {
-      step: 'fight', fight: game.newFight(game.shadowLevel(battle.place.id), battle.picks),
-      selected: new Set(), fire: null, message: 'Tap dice to reroll them, or attack.', reward: null,
+      step: 'fight', fight: game.newFight(game.shadowLevel(battle.place.id), battle.picks, Math.random, health),
+      fire: null, message: 'Tap a die to reroll it, or attack.', reward: null, view: null,
     });
   }
 
@@ -166,15 +249,15 @@ export function initPlay({ getPlayer, onWonChange }) {
   }
 
   function tapDie(i) {
-    if (battle.fire) battle.fire.die = i;
-    else if (!battle.selected.delete(i)) battle.selected.add(i);
-    renderBattle();
-  }
-
-  function doReroll() {
-    battle.fight = game.reroll(battle.fight, [...battle.selected]);
-    battle.selected.clear();
+    if (battle.fire) {
+      battle.fire.die = i;
+      return renderBattle();
+    }
+    const next = game.reroll(battle.fight, i);
+    if (next === battle.fight) return;
+    battle.fight = next;
     battle.message = 'Rerolled.';
+    jump(battle.view.dice[i]);
     renderBattle();
   }
 
@@ -182,23 +265,24 @@ export function initPlay({ getPlayer, onWonChange }) {
     const fight = game.attack(battle.fight);
     const { dealt, taken, blocked } = fight.last;
     battle.fight = fight;
-    battle.selected.clear();
     battle.fire = null;
     battle.message = `You hit for ${dealt}.` + (fight.over === 'win' ? '' : blocked ? ' Stone blocked the Shadow.' : ` Shadow hit for ${taken}.`);
     if (fight.over === 'win') {
       const result = game.applyWin(progress, battle.place);
       battle.reward = result.reward;
       save(result.progress);
+      renderLevel();
       onWonChange();
     }
     renderBattle();
+    if (!fight.over) battle.view.dice.forEach(drop);
   }
 
   function potionButton(key, i) {
     const { name } = game.POTIONS[key];
     return button(`${name} potion`, () => {
       if (key === 'fire') battle.fire = { die: null };
-      else drink(key, {}, key === 'wind' ? 'Wind: one extra reroll this turn.' : 'Stone: the next hit will be blocked.');
+      else drink(key, {}, key === 'wind' ? 'Wind: one extra reroll for each die this turn.' : 'Stone: the next hit will be blocked.');
       renderBattle();
     }, { class: 'ghost', disabled: !!battle.fire || (key === 'stone' && battle.fight.blocking), 'data-key': `potion-${i}` });
   }
@@ -209,35 +293,51 @@ export function initPlay({ getPlayer, onWonChange }) {
       h('div', {}, die === null ? 'Fire: tap a die to change.' : 'Fire: choose its new number.'),
       die === null ? null : h('div', { class: 'numbers' }, [1, 2, 3, 4, 5, 6].map(value => button(String(value), () => {
         drink('fire', { index: die, value }, `Fire: die set to ${value}.`);
-        battle.selected.delete(die);
         battle.fire = null;
         renderBattle();
+        pop(battle.view.dice[die]);
       }, { class: 'ghost' }))),
       button('Cancel', () => { battle.fire = null; renderBattle(); }, { class: 'ghost wide' }));
   }
 
-  function fightView() {
-    const { fight, selected, fire, place } = battle;
+  // The dice stay in the page for the whole fight, so a redraw doesn't cut off their animations.
+  // Everything above and below them is rebuilt.
+  function renderFight() {
+    const { fight, fire, place } = battle;
     const { name, damage } = game.score(fight.dice);
-    return [
+    const isNew = !battle.view;
+    if (isNew) {
+      const dice = fight.dice.map((_, i) => makeDie(() => tapDie(i)));
+      battle.view = { top: h('div'), dice, bottom: h('div') };
+      $('battle-card').replaceChildren(battle.view.top, h('div', { class: 'dice' }, dice.map(d => d.el)), battle.view.bottom);
+    }
+    const { top, dice, bottom } = battle.view;
+    top.replaceChildren(...[
       h('h2', {}, placeName(place)),
       bar(`Shadow (hits for ${fight.hit})`, fight.shadowHealth, game.LEVELS[fight.level].health, 'shadow'),
-      bar('You', fight.health, game.PLAYER_HEALTH, 'you'),
+      bar('You', fight.health, fight.maxHealth, 'you'),
       fight.blocking ? h('div', { class: 'block' }, "🛡 Stone will block the Shadow's next hit") : null,
       h('div', { class: 'message', role: 'status' }, battle.message),
-      h('div', { class: 'dice' }, fight.dice.map((value, i) => button(String(value), () => tapDie(i), {
-        class: fire && fire.die === i ? 'die target' : 'die', 'data-key': `die-${i}`,
-        'aria-pressed': String(!fire && selected.has(i)), 'aria-label': `Die ${i + 1}: ${value}`,
-      }))),
+    ].filter(Boolean));
+    dice.forEach((die, i) => {
+      const left = fight.rerolls[i];
+      die.value = fight.dice[i];
+      if (!die.timers.length) die.num.textContent = die.value;
+      die.dots.replaceChildren(...Array.from({ length: left }, () => h('i')));
+      die.el.classList.toggle('target', fire?.die === i);
+      die.el.setAttribute('aria-disabled', String(!fire && !left));
+      die.el.setAttribute('aria-label', `Die ${i + 1}: ${die.value}, ${left} ${left === 1 ? 'reroll' : 'rerolls'} left`);
+    });
+    bottom.replaceChildren(...[
       h('div', { class: 'combo' }, `${name}: ${damage} damage`),
+      h('div', { class: 'combos' }, comboHint),
       fire ? fireView() : [
-        h('div', { class: 'actions' },
-          button(`Reroll (${fight.rerolls} left)`, doReroll, { class: 'ghost', disabled: !fight.rerolls || !selected.size }),
-          button(`Attack for ${damage}`, doAttack)),
+        h('div', { class: 'actions' }, button(`Attack for ${damage}`, doAttack, { 'data-key': 'attack' })),
         h('div', { class: 'actions' }, fight.potions.map(potionButton)),
         button('Leave', endBattle, { class: 'ghost wide' }),
       ],
-    ];
+    ].flat());
+    if (isNew) dice.forEach(drop);
   }
 
   function overView() {
@@ -254,6 +354,8 @@ export function initPlay({ getPlayer, onWonChange }) {
     return [
       h('h2', {}, '✨ You won!'),
       h('p', {}, `${battle.message} ${placeName(place)} is lit.`),
+      reward ? [h('p', {}, h('b', {}, `+${reward.xp} XP`)), levelBar(progress.xp)] : null,
+      reward?.newLevel ? h('p', { class: 'won' }, `Level ${reward.newLevel}! Max health is now ${game.maxHealth(reward.newLevel)}.`) : null,
       reward ? h('p', {}, `Ingredient: ${game.INGREDIENTS[reward.ingredient]}`) : null,
       reward?.piece ? h('p', {}, `Recipe piece: ${game.POTIONS[reward.piece].name} (${progress.pieces[reward.piece]}/${game.PIECES_NEEDED})`) : null,
       reward?.newRecipe ? h('p', { class: 'won' }, `New recipe: ${game.POTIONS[reward.newRecipe].name} potion!`) : null,
@@ -264,8 +366,13 @@ export function initPlay({ getPlayer, onWonChange }) {
   function renderBattle() {
     const card = $('battle-card');
     const focused = card.contains(document.activeElement) && document.activeElement.dataset.key;
-    const view = battle.step === 'pick' ? pickView() : battle.fight.over ? overView() : fightView();
-    card.replaceChildren(...view.flat(2).filter(Boolean));
+    if (battle.step === 'fight' && !battle.fight.over) renderFight();
+    else {
+      battle.view = null;
+      card.replaceChildren(...(battle.step === 'pick' ? pickView() : overView()).flat(2).filter(Boolean));
+      const gained = battle.step === 'fight' && battle.reward?.xp;
+      if (gained) fillBar(card.querySelector('.level'), progress.xp - gained, progress.xp);
+    }
     if (focused) card.querySelector(`[data-key="${focused}"]`)?.focus();
   }
 

@@ -12,16 +12,17 @@ const stocked = () => ({ ...g.newProgress(), ingredients: { herb: 2, water: 2, s
 
 test('every damage row', () => {
   const rows = [
-    [[1, 2, 3, 4, 6], 'Nothing', 6],
-    [[5, 5, 1, 2, 3], 'One pair', 10],
-    [[1, 1, 6, 3, 4], 'One pair', 2],
-    [[5, 5, 2, 2, 3], 'Two pairs', 14],
-    [[3, 3, 3, 1, 2], 'Three of a kind', 13], // 9 x 1.5 = 13.5
-    [[3, 3, 3, 2, 2], 'Full house', 19], // 13 x 1.5 = 19.5
-    [[5, 3, 1, 2, 4], 'Straight', 35],
-    [[6, 2, 4, 3, 5], 'Straight', 35],
-    [[4, 4, 4, 4, 6], 'Four of a kind', 32],
-    [[6, 6, 6, 6, 6], 'Five of a kind', 90],
+    [[1, 2, 4], 'Nothing', 4], // not a straight
+    [[6, 3, 1], 'Nothing', 6],
+    [[1, 1, 6], 'Pair', 2],
+    [[5, 2, 5], 'Pair', 10],
+    [[3, 6, 6], 'Pair', 12],
+    [[1, 2, 3], 'Straight', 12],
+    [[4, 2, 3], 'Straight', 18],
+    [[5, 3, 4], 'Straight', 24],
+    [[6, 4, 5], 'Straight', 30],
+    [[1, 1, 1], 'Three of a kind', 9],
+    [[6, 6, 6], 'Three of a kind', 54],
   ];
   for (const [dice, name, damage] of rows) assert.deepEqual(g.score(dice), { name, damage }, dice.join(''));
 });
@@ -104,64 +105,68 @@ test('reach is 60 m', () => {
   assert.ok(!g.canFight(g.newProgress(), place, null));
 });
 
-test('a turn: roll, two rerolls, then none', () => {
-  let fight = g.newFight(1, [], faces(1, 2, 3, 4, 6));
-  assert.deepEqual(fight.dice, [1, 2, 3, 4, 6]);
+test('a turn: each die has its own two rerolls', () => {
+  let fight = g.newFight(1, [], faces(1, 2, 4));
+  assert.deepEqual(fight.dice, [1, 2, 4]);
+  assert.deepEqual(fight.rerolls, [2, 2, 2]);
   assert.equal(fight.health, 20);
-  assert.equal(g.reroll(fight, []), fight);
-  assert.equal(g.reroll(fight, [5]), fight);
-  fight = g.reroll(fight, [0, 4], faces(5, 5));
-  assert.deepEqual(fight.dice, [5, 2, 3, 4, 5]);
-  fight = g.reroll(fight, [0], faces(1));
-  assert.equal(fight.rerolls, 0);
-  assert.equal(g.reroll(fight, [0]), fight);
+  for (const bad of [-1, 3, 1.5, undefined, [0]]) assert.equal(g.reroll(fight, bad, seq()), fight);
+  fight = g.reroll(fight, 0, faces(5));
+  fight = g.reroll(fight, 0, faces(6));
+  assert.deepEqual(fight.dice, [6, 2, 4]);
+  assert.deepEqual(fight.rerolls, [0, 2, 2]);
+  assert.equal(g.reroll(fight, 0, seq()), fight);
+  fight = g.reroll(fight, 2, faces(1));
+  assert.deepEqual(fight.dice, [6, 2, 1]);
+  assert.deepEqual(fight.rerolls, [0, 2, 1]);
 });
 
 test('the Shadow hits back, then a new turn starts', () => {
-  const fight = g.attack({ ...withDice(2, [5, 5, 1, 2, 3]), rerolls: 0 }, faces(1, 1, 1, 1, 1));
+  const fight = g.attack({ ...withDice(2, [5, 5, 1]), rerolls: [0, 0, 0] }, faces(1, 1, 1));
   assert.equal(fight.shadowHealth, 45);
   assert.equal(fight.health, 13);
-  assert.equal(fight.rerolls, 2);
-  assert.deepEqual(fight.dice, [1, 1, 1, 1, 1]);
+  assert.deepEqual(fight.rerolls, [2, 2, 2]);
+  assert.deepEqual(fight.dice, [1, 1, 1]);
   assert.equal(fight.over, null);
 });
 
 test('winning: no hit back, and nothing more can be done', () => {
-  const fight = g.attack(withDice(1, [6, 6, 6, 6, 6], ['wind']), seq());
+  const fight = g.attack(withDice(1, [6, 6, 6], ['wind']), seq());
   assert.equal(fight.over, 'win');
   assert.equal(fight.shadowHealth, 0);
   assert.equal(fight.health, 20);
   assert.equal(g.attack(fight), fight);
-  assert.equal(g.reroll(fight, [0]), fight);
+  assert.equal(g.reroll(fight, 0), fight);
   assert.equal(g.usePotion(fight, 'wind'), fight);
 });
 
 test('losing: health stops at 0', () => {
-  const fight = g.attack({ ...withDice(3, [1, 2, 3, 4, 6]), health: 3 }, seq());
+  const fight = g.attack({ ...withDice(3, [1, 2, 4]), health: 3 }, seq());
   assert.equal(fight.over, 'lose');
   assert.equal(fight.health, 0);
 });
 
 test('Fire sets one die', () => {
-  const fight = withDice(1, [1, 2, 3, 4, 6], ['fire']);
-  const after = g.usePotion(fight, 'fire', { index: 4, value: 5 });
-  assert.deepEqual(after.dice, [1, 2, 3, 4, 5]);
+  const fight = withDice(1, [1, 2, 4], ['fire']);
+  const after = g.usePotion(fight, 'fire', { index: 2, value: 3 });
+  assert.deepEqual(after.dice, [1, 2, 3]);
   assert.deepEqual(after.potions, []);
-  for (const bad of [{ index: 0, value: 0 }, { index: 0, value: 7 }, { index: 0, value: 1.5 }, { index: 5, value: 3 }, {}]) {
+  for (const bad of [{ index: 0, value: 0 }, { index: 0, value: 7 }, { index: 0, value: 1.5 }, { index: 3, value: 3 }, {}]) {
     assert.equal(g.usePotion(fight, 'fire', bad), fight);
   }
   assert.equal(g.usePotion(fight, 'wind'), fight); // not brought
 });
 
-test('Wind gives one extra reroll, this turn only', () => {
-  const fight = g.usePotion(withDice(2, [1, 2, 3, 4, 6], ['wind']), 'wind');
-  assert.equal(fight.rerolls, 3);
+test('Wind gives every die one extra reroll, this turn only', () => {
+  const start = g.reroll(withDice(2, [1, 2, 4], ['wind']), 1, faces(2));
+  const fight = g.usePotion(start, 'wind');
+  assert.deepEqual(fight.rerolls, [3, 2, 3]);
   assert.equal(g.usePotion(fight, 'wind'), fight); // used up
-  assert.equal(g.attack(fight).rerolls, 2);
+  assert.deepEqual(g.attack(fight, faces(1, 1, 1)).rerolls, [2, 2, 2]);
 });
 
 test('Stone blocks one hit and cannot be stacked', () => {
-  let fight = g.usePotion(withDice(2, [1, 2, 3, 4, 6], ['stone', 'stone']), 'stone');
+  let fight = g.usePotion(withDice(2, [1, 2, 4], ['stone', 'stone']), 'stone');
   assert.equal(g.usePotion(fight, 'stone'), fight);
   fight = g.attack(fight);
   assert.equal(fight.health, 20);
@@ -190,7 +195,45 @@ test('spending a potion', () => {
 test('saved progress is restored, and junk gives a new game', () => {
   const progress = { ...stocked(), won: { 5: true } };
   assert.deepEqual(g.restoreProgress(JSON.parse(JSON.stringify(progress))), progress);
-  for (const junk of [null, 'x', 3, [], { ingredients: { herb: -1 }, potions: { fire: '2' }, won: null }]) {
+  for (const junk of [null, 'x', 3, [], { ingredients: { herb: -1 }, potions: { fire: '2' }, won: null, xp: -5 }]) {
     assert.deepEqual(g.restoreProgress(junk), g.newProgress());
   }
+});
+
+test('player level from total xp, up to the cap', () => {
+  assert.deepEqual(g.playerLevel(0), { level: 1, into: 0, needed: 30 });
+  assert.deepEqual(g.playerLevel(29), { level: 1, into: 29, needed: 30 });
+  assert.deepEqual(g.playerLevel(30), { level: 2, into: 0, needed: 60 });
+  assert.deepEqual(g.playerLevel(89), { level: 2, into: 59, needed: 60 });
+  assert.deepEqual(g.playerLevel(90), { level: 3, into: 0, needed: 90 });
+  assert.deepEqual(g.playerLevel(1349), { level: 9, into: 269, needed: 270 });
+  assert.deepEqual(g.playerLevel(1350), { level: 10, into: 0, needed: 0 });
+  assert.deepEqual(g.playerLevel(99999), { level: 10, into: 0, needed: 0 });
+});
+
+test('max health grows with level and is kept in the fight', () => {
+  assert.equal(g.maxHealth(1), 20);
+  assert.equal(g.maxHealth(3), 24);
+  assert.equal(g.maxHealth(10), 38);
+  const fight = g.newFight(1, [], Math.random, g.maxHealth(3));
+  assert.equal(fight.health, 24);
+  assert.equal(fight.maxHealth, 24);
+  assert.equal(g.newFight(1).maxHealth, 20);
+});
+
+const idAt = level => { let id = 1; while (g.shadowLevel(id) !== level) id++; return id; };
+
+test('a win gives xp by Shadow level, and says when the player levels up', () => {
+  for (const [level, xp] of [[1, 10], [2, 20], [3, 40]]) {
+    const { progress, reward } = g.applyWin(stocked(), { id: idAt(level), category: 'nature' }, seq());
+    assert.equal(reward.xp, xp);
+    assert.equal(progress.xp, xp);
+    assert.equal(reward.newLevel, level === 3 ? 2 : null);
+  }
+});
+
+test('a save without valid xp gets it from its won places', () => {
+  const won = { [idAt(1)]: true, [idAt(2)]: true, [idAt(3)]: true };
+  for (const xp of [undefined, -1, 1.5, '40']) assert.equal(g.restoreProgress({ won, xp }).xp, 70);
+  assert.equal(g.restoreProgress({ won, xp: 5 }).xp, 5);
 });

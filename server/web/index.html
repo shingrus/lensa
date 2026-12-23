@@ -10,7 +10,10 @@
 <body>
   <div id="map"></div>
   <div class="panel" id="panel">
-    <div class="brand">Lensa</div>
+    <div class="brand-row">
+      <div class="brand">Lensa</div>
+      <div id="level"></div>
+    </div>
     <div id="auth-out">
       <form id="login">
         <input id="email" type="email" placeholder="you@example.com" required autocomplete="email">
@@ -25,8 +28,9 @@
     </div>
     <label class="switch"><input id="test-walk" type="checkbox"> Test walk</label>
     <div class="row">
-      <button id="locate" class="ghost">My location</button>
+      <button id="locate" class="ghost" aria-label="My location">Me</button>
       <button id="london" class="ghost">London</button>
+      <button id="munich" class="ghost">Munich</button>
     </div>
     <div id="status" class="msg"></div>
   </div>
