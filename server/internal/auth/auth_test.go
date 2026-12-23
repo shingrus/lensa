@@ -197,6 +197,33 @@ func TestSendAuthErrors(t *testing.T) {
 	}
 }
 
+func TestSignInOff(t *testing.T) {
+	for _, c := range []struct {
+		publicURL, smtpURL string
+		off                bool
+	}{
+		{"https://lensa.example", "", true},
+		{"HTTPS://lensa.example", "", true},
+		{" \thttps://lensa.example ", "", true},
+		{"https://lensa.example", "  \t\n", true},
+		{"https://lensa.example", "smtp://mail.example:587", false},
+		{"http://localhost:3000", "", false},
+		{" HTTP://localhost:3000 ", "", false},
+		{"lensa.example", "", true},
+		{"//lensa.example", "", true},
+		{"https//x", "", true},
+		{`"https://lensa.example"`, "", true},
+		{`"http://localhost:3000"`, "", true},
+		{"  \t", "", true},
+		{"", "", true},
+		{"lensa.example", "smtp://mail.example:587", false},
+	} {
+		if off := (&Service{PublicURL: c.publicURL, SMTPURL: c.smtpURL}).SignInOff(); off != c.off {
+			t.Errorf("SignInOff(%q, %q) = %v", c.publicURL, c.smtpURL, off)
+		}
+	}
+}
+
 func TestSendRejectsLineBreaks(t *testing.T) {
 	s := &Service{SMTPURL: "smtp://127.0.0.1:1"}
 	err := s.send("a@example.com\r\nRCPT TO:<b@example.com>", "s", "b")

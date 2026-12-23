@@ -34,30 +34,16 @@ func TestVersionFlag(t *testing.T) {
 	}
 }
 
-func TestCheckMail(t *testing.T) {
-	for _, c := range []struct {
-		publicURL, smtpURL string
-		ok                 bool
-	}{
-		{"https://lensa.example", "", false},
-		{"HTTPS://lensa.example", "", false},
-		{"https://lensa.example", "  \t", false},
-		{"https://lensa.example", "smtp://mail.example:587", true},
-		{"http://localhost:3000", "", true},
-	} {
-		if err := checkMail(c.publicURL, c.smtpURL); (err == nil) != c.ok {
-			t.Errorf("checkMail(%q, %q) = %v", c.publicURL, c.smtpURL, err)
-		}
-	}
-}
-
-// The refusal comes before the database: this DSN would fail with a different error.
-func TestServeRefusesWithoutSMTP(t *testing.T) {
+// An https site without SMTP gets past the settings checks: the error is the database's.
+func TestServeStartsWithoutSMTP(t *testing.T) {
 	t.Setenv("PUBLIC_URL", "https://lensa.example")
-	t.Setenv("SMTP_URL", "")
-	t.Setenv("DATABASE_URL", "nonsense")
-	if err := serve(context.Background()); err == nil || !strings.Contains(err.Error(), "SMTP_URL") {
-		t.Fatal(err)
+	t.Setenv("DATABASE_URL", "postgres://lensa:lensa@127.0.0.1:1/lensa")
+	for _, smtpURL := range []string{"", "  \t"} {
+		t.Setenv("SMTP_URL", smtpURL)
+		err := serve(context.Background())
+		if err == nil || errors.Is(err, auth.ErrSMTPURL) || !strings.Contains(err.Error(), "127.0.0.1") {
+			t.Fatalf("%q: got %v, want a database error", smtpURL, err)
+		}
 	}
 }
 

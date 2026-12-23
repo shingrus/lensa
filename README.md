@@ -36,7 +36,8 @@ Which places to load:
 
 POI data © OpenStreetMap contributors, available under the [ODbL](https://www.openstreetmap.org/copyright).
 
-Without `SMTP_URL` the sign-in link is printed in the server log and shown on the page (dev mode).
+Without `SMTP_URL` the sign-in link is printed in the server log and shown on the page (dev mode). That is only for an
+http `PUBLIC_URL`: with any other, the site and the map run, but sign-in is off.
 
 Tests: `go test ./...` (the API tests create their own `lensa_test` database on the `docker compose` Postgres, so your
 seeded data is untouched; they are skipped if it isn't running).
@@ -52,7 +53,7 @@ One Ubuntu 24.04 VM behind Cloudflare: see [infra/README.md](infra/README.md).
 | GET | `/api/pois/nearby?lat=&lon=&radius=` | Sorted by distance, radius ≤ 5000 m, max 500 |
 | GET | `/api/pois?bbox=w,s,e,n` | Map viewport, max 2000 |
 | POST | `/api/pois/import` | Signed in. `{west,south,east,north}`, small areas only. Pulls OSM POIs for that box |
-| POST | `/api/auth/magic-link` | `{email}`. One link per email per minute, valid 15 min, single use |
+| POST | `/api/auth/magic-link` | `{email}`. One link per email per minute, valid 15 min, single use. 503 `sign_in_off` if `SMTP_URL` is empty and `PUBLIC_URL` is not http |
 | GET | `/auth/verify?token=` | Web: sets an httpOnly session cookie and redirects to `/` |
 | POST | `/api/auth/verify` | App: `{token}` → `{sessionToken, user}`; send it as `Authorization: Bearer …` |
 | GET | `/api/me` | Current user |

@@ -4,9 +4,14 @@ package api_test
 // on the server at DATABASE_URL, so they never touch the seeded POIs. Skipped if it isn't reachable.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"log"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/cookiejar"
@@ -298,5 +303,61 @@ func TestConcurrentUpsert(t *testing.T) {
 	}
 	if places != 160 || ranks != 160 {
 		t.Fatalf("%d places share %d ranks", places, ranks)
+	}
+}
+
+// An https site without SMTP creates, logs and returns no sign-in link; http stays in dev mode.
+func TestSignInOff(t *testing.T) {
+	ctx := context.Background()
+	_, pool := setupDB(t)
+	var logs bytes.Buffer
+	old, out, flags := slog.Default(), log.Writer(), log.Flags()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() {
+		slog.SetDefault(old)
+		log.SetOutput(out) // SetDefault alone leaves these on the buffer
+		log.SetFlags(flags)
+	})
+	email := fmt.Sprintf("off%d@example.com", time.Now().UnixNano())
+	tokens := func() (n int) {
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM login_tokens WHERE email = $1`, email).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	svc := &auth.Service{DB: pool, PublicURL: "https://lensa.example"}
+	ts := httptest.NewServer((&api.Server{DB: pool, Auth: svc}).Handler())
+	defer ts.Close()
+
+	for _, smtpURL := range []string{"", " \t"} {
+		svc.SMTPURL = smtpURL
+		link, err := svc.RequestLink(ctx, email)
+		if link != "" || !errors.Is(err, auth.ErrSignInOff) {
+			t.Fatalf("%q: got %q %v", smtpURL, link, err)
+		}
+		res, err := http.DefaultClient.Do(post(ts.URL+"/api/auth/magic-link", `{"email":"`+email+`"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != 503 || strings.TrimSpace(string(body)) != `{"error":"sign_in_off"}` {
+			t.Fatalf("%q: %d %s", smtpURL, res.StatusCode, body)
+		}
+	}
+	if n := tokens(); n != 0 {
+		t.Fatal("login tokens created:", n)
+	}
+	if strings.Contains(logs.String(), "token=") || strings.Contains(logs.String(), "/auth/verify") {
+		t.Fatal("link logged:", logs.String())
+	}
+
+	svc.PublicURL, svc.SMTPURL = "http://localhost:3000", ""
+	link, err := svc.RequestLink(ctx, email)
+	if err != nil || !strings.HasPrefix(link, "http://localhost:3000/auth/verify?token=") {
+		t.Fatalf("dev mode: %q %v", link, err)
+	}
+	if tokens() != 1 || !strings.Contains(logs.String(), link) {
+		t.Fatal("dev mode: want one token and the link logged")
 	}
 }

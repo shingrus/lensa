@@ -148,6 +148,8 @@ func (s *Server) magicLink(w http.ResponseWriter, r *http.Request) {
 		errJSON(w, 400, err.Error())
 	case errors.Is(err, auth.ErrTooMany):
 		errJSON(w, 429, err.Error())
+	case errors.Is(err, auth.ErrSignInOff):
+		errJSON(w, 503, err.Error())
 	case err != nil:
 		serverError(w, err)
 	case link != "":

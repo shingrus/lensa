@@ -82,7 +82,8 @@ $('login').onsubmit = async e => {
   const res = await fetch('/api/auth/magic-link', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: $('email').value }) });
   const body = await res.json();
   const msg = $('login-msg');
-  if (!res.ok) msg.textContent = body.error === 'too_many_requests' ? 'Link already sent, wait a minute.' : 'Could not send link.';
+  if (body.error === 'sign_in_off') msg.textContent = "Sign-in isn't available yet.";
+  else if (!res.ok) msg.textContent = body.error === 'too_many_requests' ? 'Link already sent, wait a minute.' : 'Could not send link.';
   else if (body.devLink) msg.innerHTML = `Dev mode (no SMTP): <a href="${escapeHtml(body.devLink)}">sign in</a>`;
   else msg.textContent = 'Check your email for the sign-in link.';
 };

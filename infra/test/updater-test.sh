@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tests infra/lensa-update without root or network: stubbed systemctl, nginx and pg_isready, fake
 # binaries, and a local HTTP server that is both the GitHub release and the ping service.
-# Also covers the settings the server would refuse to start with: nothing is installed or marked then.
+# Also covers the settings: with no DOMAIN or with port 465 nothing is installed or marked; an empty
+# SMTP_URL installs normally.
 # Needs Linux (flock, mv -T), bash, curl, jq, python3; ports 8080 and 8081 must be free.
 # shellcheck disable=SC2015,SC2016 # "cond && ok || bad" is deliberate
 set -uo pipefail
@@ -422,17 +423,27 @@ check "nginx reloaded" grep -qx 'reload nginx' "$T/sys/calls"
 check "recorded" test -s "$T/state/installed.sha256"
 check "one push" pushed rocket "New version is live: v2"
 
-t "missing settings"
-for missing in DOMAIN SMTP_URL; do
-    fresh
-    publish v1 good
-    printf -v "$missing" '%s' ""
-    run
-    check "$missing empty: exit 0" test "$rc" = 0
-    check "$missing empty: nothing requested" test ! -s "$T/requests"
-    check "$missing empty: not marked" not marked
-    check "$missing empty: secrets hidden" secrets_hidden
-done
+t "empty DOMAIN does nothing"
+fresh
+publish v1 good
+DOMAIN=""
+run
+check "exit 0" test "$rc" = 0
+check "nothing requested" test ! -s "$T/requests"
+check "not marked" not marked
+check "secrets hidden" secrets_hidden
+
+t "empty SMTP_URL installs normally"
+fresh
+publish v1 good
+SMTP_URL=""
+run
+check "exit 0" test "$rc" = 0
+check "serves v1" serves 8081 v1
+check "live is 8081" live_is 8081
+check "recorded" test -s "$T/state/installed.sha256"
+check "success ping" pinged_ok
+check "secrets hidden" secrets_hidden
 
 t "SMTP_URL on port 465"
 for url in smtp://user:SMTPSECRET@mail.example.test:465 smtp://mail.example.test:465/; do

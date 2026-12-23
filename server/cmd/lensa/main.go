@@ -81,14 +81,6 @@ func publicURL() string { return env("PUBLIC_URL", "http://localhost:"+env("PORT
 // listenAddr lets a deployment pick the whole address, e.g. a localhost-only port behind nginx.
 func listenAddr() string { return env("LISTEN", ":"+env("PORT", "3000")) }
 
-// checkMail stops a public server from starting in dev mode. An https PUBLIC_URL is taken to mean public.
-func checkMail(publicURL, smtpURL string) error {
-	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(publicURL)), "https:") && strings.TrimSpace(smtpURL) == "" {
-		return errors.New("SMTP_URL must be set when PUBLIC_URL is https: without SMTP the API hands the sign-in link to whoever asks, so anyone could sign in as anyone")
-	}
-	return nil
-}
-
 // loadDotEnv sets KEY=VALUE lines from a .env file without overriding the real environment.
 func loadDotEnv(path string) {
 	f, err := os.Open(path)
@@ -138,10 +130,10 @@ func withDB(ctx context.Context, fn func(*api.Server) error) error {
 
 func serve(ctx context.Context) error {
 	// Checked before connecting, so a refused start leaves the database unmigrated.
-	if err := checkMail(publicURL(), os.Getenv("SMTP_URL")); err != nil {
-		return err
-	}
-	if smtpURL := os.Getenv("SMTP_URL"); smtpURL != "" {
+	smtpURL := os.Getenv("SMTP_URL")
+	if (&auth.Service{PublicURL: publicURL(), SMTPURL: smtpURL}).SignInOff() {
+		slog.Warn("sign-in is off until SMTP_URL is set")
+	} else if smtpURL != "" {
 		if _, err := auth.ParseSMTPURL(smtpURL); err != nil {
 			return err
 		}

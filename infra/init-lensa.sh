@@ -311,20 +311,25 @@ else
     install_if_changed "$WORK/lensa.conf" "$NGINX_SITE" 0644
 fi
 # The value is a secret: never printed.
-smtp_ok=0
+smtp_ok=0 # the server starts with it
+mail_on=1
 # User and password: only characters a URL allows there, and complete %XX escapes.
-smtp_re="^smtp://(([A-Za-z0-9._~!\$&'()*+,;=:-]|%[0-9A-Fa-f]{2})*@)?([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\]):[0-9]{1,5}/?\$"
+smtp_re="^smtp://(([A-Za-z0-9._~!\$&'()*+,;=:-]|%[0-9A-Fa-f]{2})*@)?([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\]):([0-9]{1,5})/?\$"
 # The server refuses port 465 (implicit TLS). lensa-update has the same test.
-if [[ "$SMTP_URL" =~ :0*465/?$ ]]; then
+# Empty is fine: the server runs with sign-in off.
+if [[ -z "${SMTP_URL//[[:space:]]/}" ]]; then
+    smtp_ok=1
+    mail_on=0
+elif [[ "$SMTP_URL" =~ :0*465/?$ ]]; then
     missing+=("SMTP_URL uses port 465 (implicit TLS), which is not supported")
     todo+=("Change the port of SMTP_URL in $ENV_FILE to the STARTTLS port, usually 587: sudoedit $ENV_FILE")
-elif [[ "$SMTP_URL" =~ $smtp_re ]]; then
+elif [[ "$SMTP_URL" =~ $smtp_re ]] && ((10#${BASH_REMATCH[4]} >= 1 && 10#${BASH_REMATCH[4]} <= 65535)); then
     smtp_ok=1
 else
-    missing+=("SMTP_URL is empty or not like smtp://user:password@host:587")
-    todo+=("Set SMTP_URL in $ENV_FILE (STARTTLS, usually port 587; percent-encode special characters): sudoedit $ENV_FILE")
+    missing+=("SMTP_URL is not like smtp://user:password@host:587")
+    todo+=("Fix SMTP_URL in $ENV_FILE (STARTTLS, usually port 587; percent-encode special characters): sudoedit $ENV_FILE")
 fi
-if [[ -z "$MAIL_FROM" ]]; then
+if ((mail_on)) && [[ -z "$MAIL_FROM" ]]; then
     missing+=("MAIL_FROM is empty")
     todo+=("Set MAIL_FROM in $ENV_FILE, e.g. MAIL_FROM=Lensa <login@example.com>")
 fi
@@ -450,6 +455,13 @@ if ((site_on)); then
 else
     echo "nginx site: NOT enabled, because:"
     printf '  - %s\n' "${missing[@]}"
+fi
+if ((!mail_on)); then
+    echo "sign-in: off (SMTP_URL is empty)"
+    todo+=("Optional, to turn on sign-in by mail: set SMTP_URL and MAIL_FROM in $ENV_FILE (sudoedit $ENV_FILE),
+       then rerun this script")
+elif ((smtp_ok)) && [[ -n "$MAIL_FROM" ]]; then
+    echo "sign-in: by mail"
 fi
 port="$(live_port)"
 printf 'live port: %s\n' "${port:-unknown}"

@@ -36,6 +36,7 @@ const (
 var (
 	ErrInvalidEmail = errors.New("invalid_email")
 	ErrTooMany      = errors.New("too_many_requests")
+	ErrSignInOff    = errors.New("sign_in_off")
 	ErrSMTPURL      = errors.New("SMTP_URL is not a valid smtp://user:password@host:port URL (percent-encode special characters in the user and password)")
 	errSMTPPort465  = fmt.Errorf("%w: port 465 (implicit TLS) is not supported, use the STARTTLS port, usually 587", ErrSMTPURL)
 	emailRE         = regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`)
@@ -53,7 +54,7 @@ type User struct {
 type Service struct {
 	DB        *pgxpool.Pool
 	PublicURL string // base for links, e.g. https://lensa.example
-	SMTPURL   string // smtp://user:pass@host:587; empty = dev mode (link logged and returned)
+	SMTPURL   string // smtp://user:pass@host:587; empty: dev mode (link logged and returned) if PublicURL is http, else sign-in off
 	MailFrom  string
 }
 
@@ -65,9 +66,19 @@ func newToken() string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
+// SignInOff reports a server without mail whose PublicURL is not plain http: it may be public, so it must
+// never hand out a sign-in link, or whoever asks could sign in as anyone. A malformed PublicURL counts too.
+func (s *Service) SignInOff() bool {
+	return strings.TrimSpace(s.SMTPURL) == "" && !strings.HasPrefix(strings.ToLower(strings.TrimSpace(s.PublicURL)), "http:")
+}
+
 // RequestLink creates a single-use login token and emails the link.
-// In dev mode (no SMTP) it returns the link instead.
+// In dev mode (no SMTP) it returns the link instead. With SignInOff it creates nothing and returns ErrSignInOff.
 func (s *Service) RequestLink(ctx context.Context, rawEmail string) (devLink string, err error) {
+	// First, so that no token or link ever exists.
+	if s.SignInOff() {
+		return "", ErrSignInOff
+	}
 	email := strings.ToLower(strings.TrimSpace(rawEmail))
 	if len(email) > 254 || !emailRE.MatchString(email) {
 		return "", ErrInvalidEmail

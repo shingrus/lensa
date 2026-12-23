@@ -44,14 +44,18 @@ Until the settings and the certificate are complete, the site is off and nginx a
 | --- | --- |
 | `GITHUB_REPO` | Whose release `server` is installed |
 | `DOMAIN` | Host name of the site. The server's `PUBLIC_URL` is `https://DOMAIN` |
-| `SMTP_URL` | `smtp://user:password@host:587`. STARTTLS only: with port 465 the server does not start and the site stays off. Percent-encode special characters |
-| `MAIL_FROM` | Sender, e.g. `Lensa <login@example.com>` |
+| `SMTP_URL` | `smtp://user:password@host:587`. STARTTLS only: with port 465 the server does not start and the site stays off. Percent-encode special characters. Empty: the site and the map run, but sign-in is off |
+| `MAIL_FROM` | Sender, e.g. `Lensa <login@example.com>`. Needed only with `SMTP_URL` |
 | `APPLE_APP_ID` | For iOS Universal Links |
 | `POIS_PER_TILE` | Places shown per map tile |
 | `HC_PING_URL` | Optional healthchecks.io ping URL for the updater (not for ntfy) |
 | `NTFY_URL` | Optional ntfy.sh topic URL for pushes to your phone; must start with `https://`. The topic name is a secret |
 
 After a change, run `init-lensa.sh` again: it restarts the live instance and rechecks the site.
+
+You can leave `SMTP_URL` empty. The site and the map then run, and only sign-in is off. Builds
+published before this was added refuse to start without `SMTP_URL`, so publish a new build before
+you rely on it.
 
 With `NTFY_URL` set, you get a push when a new version goes live and when one fails its check and is
 not installed. Nothing is sent for runs that change nothing, or when Postgres, nginx or something else
@@ -76,8 +80,8 @@ locks a table for long blocks the live site.
 ## The updater
 
 `lensa-update` runs every 2 minutes. It starts a new build on the idle port, waits up to 5 minutes
-for `/health` to report its version, then switches nginx. It does nothing while `DOMAIN` or
-`SMTP_URL` is empty or `SMTP_URL` uses port 465, and it does not judge a build while Postgres is down.
+for `/health` to report its version, then switches nginx. It does nothing while `DOMAIN` is empty or
+`SMTP_URL` uses port 465, and it does not judge a build while Postgres is down.
 
 A build that fails is remembered and not tried again. The live instance keeps running. If the cause
 was a setting or the server, not the build, clear the mark (running `init-lensa.sh` does it too):
