@@ -718,6 +718,17 @@ test('a channel runs from the Base to every other lit place that has a position'
   assert.deepEqual(g.channels({ ...g.newProgress(), places, base: { id: 1, at: at(1) } }), [{ id: 2, from: at(1), to: at(2), light: 5 }]);
 });
 
+test('the Base can be moved to any other lit place, and the channels then start there', () => {
+  const places = { 1: { light: 2, at: at(1) }, 2: { light: 5, at: at(2) }, 3: { light: 1 }, 4: { beaten: 1 } };
+  const progress = { ...g.newProgress(), places, base: { id: 1, at: at(1) } };
+  const moved = g.setBase(progress, spot(2));
+  assert.deepEqual([moved.base, moved.places], [{ id: 2, at: at(2) }, places]);
+  assert.deepEqual(g.channels(moved), [{ id: 1, from: at(2), to: at(1), light: 2 }]);
+  assert.deepEqual(g.setBase(progress, spot(3)).places[3], { light: 1, at: at(3) });
+  assert.deepEqual(progress.base, { id: 1, at: at(1) });
+  for (const place of [spot(4), spot(8), spot(1), spot(2, { lon: NaN }), spot(2, { lat: undefined })]) assert.equal(g.setBase(progress, place), progress);
+});
+
 test('positions and the Base are restored, and malformed ones dropped', () => {
   const places = { 1: { light: 2, at: at(1) } };
   const saved = g.restoreProgress({ places, base: { id: 1, at: at(1) } });

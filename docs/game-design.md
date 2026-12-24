@@ -113,7 +113,8 @@ Beating 3 Shadows at a place lights it. A lit place has a **light level**: the l
 completed its last set of 3. A brighter glow on the map means a higher level.
 
 The first place you light becomes your Base, and a line of light runs from the Base to every other lit place,
-brighter with its light level. It is only a picture and changes no rules.
+brighter with its light level. It is only a picture and changes no rules. You can move the Base to any lit
+place from its card.
 
 A lit place gives you three things:
 

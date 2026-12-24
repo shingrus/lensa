@@ -219,6 +219,8 @@ export function initPlay({ getPlayer, getPlaces, onLightChange, onCollect }) {
       header(placeName(place)),
       h('div', { class: 'msg' }, `${place.kind} · ${place.category}`),
       h('p', { class: light ? 'won' : false }, light ? `✨ Light level ${light}` : 'Not lit'),
+      !light ? null : progress.base?.id === place.id ? h('div', { class: 'msg' }, 'This is your Base.')
+        : button('Make this my Base', () => { save(game.setBase(progress, place)); onLightChange(); renderSheet(); }, { class: 'ghost', 'data-key': 'set-base' }),
       h('div', { class: 'foe-card' }, drawMonster(place, seen), h('div', {},
         h('p', {}, h('b', {}, `${shadowName(place)}, level ${level}`), ` (hits for ${game.hitRange(level)}) · health ${game.shadow(level).health}`),
         h('p', {}, h('b', {}, HARDNESS[seen - 1])),

@@ -368,6 +368,13 @@ export function rememberPlaces(progress, pois) {
   return best ? { ...next, base: { id: Number(best[0]), at: best[1].at } } : next;
 }
 
+// Moves the Base to a lit place. Anything else, or the Base itself, leaves the progress as it is.
+export function setBase(progress, { id, lon, lat }) {
+  const at = [lon, lat];
+  if (!lightOf(progress, id) || !isPoint(at) || progress.base?.id === id) return progress;
+  return { ...(progress.places[id].at ? progress : mark(progress, id, { at })), base: { id, at } };
+}
+
 // One line of light from the Base to every other lit place whose position is known.
 export function channels({ base, places }) {
   if (!base) return [];
