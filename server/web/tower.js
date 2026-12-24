@@ -1,4 +1,4 @@
-// How a place looks on the map: the colour of its building, or, on open ground, a Lego-style block
+// How a place looks on the map: its building redrawn in colour, or, on open ground, a Lego-style block
 // tower as polygons for a fill-extrusion layer. All sizes in metres.
 
 export const PLATE_WIDTH = 16, PLATE_HEIGHT = 1.2;
@@ -15,7 +15,7 @@ const LAMP_COLOR = '#ffd23a', CAP_COLOR = '#fffdf5';
 const TINT = 0.25; // how far every second lit brick is mixed towards white
 // A dark place's building is mixed this far towards the pale tone. A lit one starts this far towards
 // white and loses a step per light level, down to its full colour.
-const PALE = '#eeeae2', DARK_PALENESS = 0.7, LIT_PALENESS = 0.35, PALENESS_PER_LIGHT = 0.035, FULL_COLOR_LIGHT = 10;
+const PALE = '#eeeae2', DARK_PALENESS = 0.45, LIT_PALENESS = 0.35, PALENESS_PER_LIGHT = 0.035, FULL_COLOR_LIGHT = 10;
 
 // `color` mixed `share` of the way towards `to`, each '#rgb' or '#rrggbb'.
 function mix(color, to, share) {
@@ -29,17 +29,19 @@ export function paintColor(color, light) {
   return mix(color, '#ffffff', Math.max(0, LIT_PALENESS - PALENESS_PER_LIGHT * Math.min(light, FULL_COLOR_LIGHT)));
 }
 
-// Whether [lon, lat] is inside a Polygon or MultiPolygon. Outer rings only, holes count as inside.
-export function contains({ type, coordinates }, [x, y]) {
+// The rings of the one polygon of a Polygon or MultiPolygon whose outer ring holds [lon, lat], or null.
+// Map tiles merge many buildings into one MultiPolygon, so only that part is the place's building.
+// A point in a hole counts as inside.
+export function partContaining({ type, coordinates }, [x, y]) {
   const polygons = type === 'Polygon' ? [coordinates] : type === 'MultiPolygon' ? coordinates : [];
-  return polygons.some(([ring]) => {
+  return polygons.find(([ring]) => {
     let inside = false;
     for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
       const [ax, ay] = ring[i], [bx, by] = ring[j];
       if ((ay > y) !== (by > y) && x < ax + (y - ay) / (by - ay) * (bx - ax)) inside = !inside;
     }
     return inside;
-  });
+  }) ?? null;
 }
 
 export function towerFeatures(place, light, color) {

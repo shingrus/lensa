@@ -1,6 +1,6 @@
 import { ACTION_RADIUS_M, CATEGORY_INGREDIENT, INGREDIENTS } from './game.js';
 import { initPlay } from './play.js';
-import { contains, paintColor, towerFeatures } from './tower.js';
+import { paintColor, partContaining, towerFeatures } from './tower.js';
 
 const LONDON = [-0.1276, 51.5072];
 const MUNICH = [11.5755, 48.1372]; // Marienplatz
@@ -83,27 +83,30 @@ function drawPois() {
   showPlaces();
 }
 
-const BUILDINGS = { source: 'omt', sourceLayer: 'building' };
-const buildings = new Map(); // place id -> ids of the buildings it is in, [] on open ground
+const buildings = new Map(); // place id -> the building parts it is in, [] on open ground
 let shown = ''; // what is painted and built now
 
-// Paints each place's building, and puts a tower on each place on open ground. A place not yet
-// looked up gets neither. Does nothing without a change, because a redraw ends in another `idle`.
+// Redraws each place's building in its colour, and puts a tower on each place on open ground. A place
+// not yet looked up gets neither. Does nothing without a change, because a redraw ends in another `idle`.
 function showPlaces() {
   if (!map.getSource('towers')) return;
-  const paint = new Map(), open = []; // building id -> { color, light }, and the places for towers
+  const painted = new Map(), open = []; // building part -> { light, feature }, and the places for towers
   for (const p of pois.values()) {
-    const ids = buildings.get(p.id);
-    if (!ids) continue;
-    if (!ids.length) open.push(p);
+    const parts = buildings.get(p.id);
+    if (!parts) continue;
+    if (!parts.length) open.push(p);
     const light = play.light(p.id), color = paintColor(COLORS[p.category] ?? '#999', light);
-    for (const id of ids) if (!paint.has(id) || light > paint.get(id).light) paint.set(id, { color, light });
+    for (const { coordinates, height, base } of parts) {
+      const key = JSON.stringify([coordinates[0][0], height]); // places sharing a part: the brightest wins
+      if (painted.has(key) && light <= painted.get(key).light) continue;
+      painted.set(key, { light, feature: { type: 'Feature', properties: { id: p.id, color, height, base }, geometry: { type: 'Polygon', coordinates } } });
+    }
   }
-  const next = JSON.stringify([[...paint].map(([id, { color }]) => [id, color]).sort((a, b) => a[0] - b[0]), open.map(p => p.id).sort((a, b) => a - b)]);
+  const features = [...painted.values()].map(v => v.feature);
+  const next = JSON.stringify([features.map(f => JSON.stringify(f)).sort(), open.map(p => p.id).sort((a, b) => a - b)]);
   if (next === shown) return;
   shown = next;
-  map.removeFeatureState(BUILDINGS);
-  for (const [id, { color }] of paint) map.setFeatureState({ ...BUILDINGS, id }, { paint: color });
+  map.getSource('painted').setData({ type: 'FeatureCollection', features });
   map.getSource('towers').setData({ type: 'FeatureCollection', features: open.flatMap(p => towerFeatures(p, play.light(p.id), COLORS[p.category] ?? '#999')) });
 }
 // Looks up the buildings under the places on screen; off screen there is nothing to query, which
@@ -114,9 +117,11 @@ function findBuildings() {
   for (const p of pois.values()) {
     const at = [p.lon, p.lat], point = map.project(at);
     if (point.x < 0 || point.y < 0 || point.x > clientWidth || point.y > clientHeight) continue;
-    const ids = [...new Set(map.queryRenderedFeatures(point, { layers: ['building-3d'] })
-      .filter(f => f.id != null && contains(f.geometry, at)).map(f => f.id))];
-    if (ids.length || !buildings.get(p.id)?.length) buildings.set(p.id, ids);
+    const parts = map.queryRenderedFeatures(point, { layers: ['building-3d'] }).flatMap(f => {
+      const coordinates = partContaining(f.geometry, at);
+      return coordinates ? [{ coordinates, height: f.properties.render_height ?? 6, base: f.properties.render_min_height ?? 0 }] : [];
+    });
+    if (parts.length || !buildings.get(p.id)?.length) buildings.set(p.id, parts);
   }
   showPlaces();
 }
@@ -126,8 +131,12 @@ const play = initPlay({ getPlayer: playerPos, getPlaces: () => pois.values(), on
 if (testWalk) setPlayer(walkPos, 'walk');
 
 map.on('load', () => {
-  // A building with a place in it takes the colour set by showPlaces.
-  map.setPaintProperty('building-3d', 'fill-extrusion-color', ['case', ['!=', ['feature-state', 'paint'], null], ['feature-state', 'paint'], map.getPaintProperty('building-3d', 'fill-extrusion-color')]);
+  // The places' own buildings, redrawn in colour right over the map's grey ones. Heights follow
+  // building-3d in style.json, a touch taller so our roof wins over the map's.
+  const layers = map.getStyle().layers;
+  map.addSource('painted', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addLayer({ id: 'painted', type: 'fill-extrusion', source: 'painted', minzoom: 14, paint: { 'fill-extrusion-color': ['get', 'color'], 'fill-extrusion-base': ['*', 0.6, ['get', 'base']], 'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 14, 0, 16, ['+', ['*', 0.6, ['get', 'height']], 0.3]], 'fill-extrusion-opacity': 1 } },
+    layers[layers.findIndex(l => l.id === 'building-3d') + 1]?.id);
   map.addSource('reach', { type: 'geojson', data: circle(playerPos() ?? LONDON, ACTION_RADIUS_M) });
   map.addLayer({ id: 'reach', type: 'fill', source: 'reach', paint: { 'fill-color': '#3b82f6', 'fill-opacity': 0.12 } });
   map.addLayer({ id: 'reach-line', type: 'line', source: 'reach', paint: { 'line-color': '#3b82f6', 'line-width': 2, 'line-dasharray': [2, 2] } });
@@ -147,7 +156,7 @@ map.on('load', () => {
     paint: { 'text-color': '#23422f', 'text-halo-color': '#fff', 'text-halo-width': 2 } });
 
   map.on('click', onMapClick);
-  for (const layer of ['poi', 'towers']) {
+  for (const layer of ['poi', 'towers', 'painted']) {
     map.on('mouseenter', layer, () => { map.getCanvas().style.cursor = 'pointer'; });
     map.on('mouseleave', layer, () => { map.getCanvas().style.cursor = ''; });
   }
@@ -161,7 +170,7 @@ map.on('load', () => {
 // A place near the click opens its card. Otherwise, with Test walk on, the player moves there.
 function onMapClick({ point, lngLat }) {
   const slop = 8; // px, for fingers
-  const hits = map.queryRenderedFeatures([[point.x - slop, point.y - slop], [point.x + slop, point.y + slop]], { layers: ['poi', 'poi-label', 'towers'] });
+  const hits = map.queryRenderedFeatures([[point.x - slop, point.y - slop], [point.x + slop, point.y + slop]], { layers: ['poi', 'poi-label', 'towers', 'painted'] });
   const away = p => { const at = map.project([p.lon, p.lat]); return Math.hypot(at.x - point.x, at.y - point.y); };
   const near = hits.map(f => pois.get(f.properties.id)).filter(Boolean).sort((a, b) => away(a) - away(b))[0];
   if (near) return play.openCard(near);

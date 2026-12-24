@@ -14,8 +14,8 @@ magic-link auth, and a MapLibre page that shows a stylized map and the POIs arou
 - **MapLibre GL JS** on the web, with our own cartoon-style map (`server/web/style.json`) drawn on
   **OpenFreeMap** vector tiles (free, no API key, OpenMapTiles schema). Because the style is ours, the
   look (colours, 3D buildings, which labels show) is fully editable, and the same style JSON works in MapLibre Native on iOS.
-  A place's own building is painted in its category colour, and a place on open ground gets a Lego-style block tower that
-  grows with its light level (`server/web/tower.js`).
+  Ordinary buildings are grey; a place's own building is redrawn in its category colour, and a place on open ground gets a
+  Lego-style block tower that grows with its light level (`server/web/tower.js`).
 
 ## Run it
 

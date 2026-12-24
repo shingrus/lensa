@@ -86,23 +86,27 @@ test('lit bricks alternate with a lighter tint, also from a short colour', () =>
 });
 
 test('a building is pale when dark and gets its full colour by level 10', () => {
-  assert.equal(t.paintColor('#000000', 0), '#a7a49e'); // 70% of the way to the pale tone
+  assert.equal(t.paintColor('#000000', 0), '#6b6966'); // 45% of the way to the pale tone
   const red = light => parseInt(t.paintColor(COLOR, light).slice(1, 3), 16);
   assert.ok(red(1) > red(10));
   assert.equal(t.paintColor(COLOR, 10), COLOR);
   assert.equal(t.paintColor(COLOR, 22), COLOR);
   assert.equal(t.paintColor('#999', 10), '#999999');
-  assert.equal(t.paintColor('#999', 0), '#d5d2cc');
+  assert.equal(t.paintColor('#999', 0), '#bfbdba');
 });
 
 const square = x => [[[x, 0], [x + 2, 0], [x + 2, 2], [x, 2], [x, 0]]];
 const polygon = { type: 'Polygon', coordinates: square(0) };
 const multi = { type: 'MultiPolygon', coordinates: [square(0), square(10)] };
 
-test('a point is inside or outside a building', () => {
-  assert.equal(t.contains(polygon, [1, 1]), true);
-  assert.equal(t.contains(polygon, [3, 1]), false);
-  assert.equal(t.contains(polygon, [1, 3]), false);
-  assert.equal(t.contains(multi, [11, 1]), true);
-  assert.equal(t.contains(multi, [5, 1]), false);
+test('the part of a building under a point, holes and all', () => {
+  const hole = [[0.5, 0.5], [1.5, 0.5], [1.5, 1.5], [0.5, 0.5]];
+  const holed = { type: 'Polygon', coordinates: [...square(0), hole] };
+  assert.deepEqual(t.partContaining(holed, [1.8, 1.8]), holed.coordinates);
+  assert.equal(t.partContaining(polygon, [3, 1]), null);
+  assert.equal(t.partContaining(polygon, [1, 3]), null);
+  assert.deepEqual(t.partContaining(multi, [11, 1]), square(10));
+  assert.deepEqual(t.partContaining(multi, [1, 1]), square(0));
+  assert.equal(t.partContaining(multi, [5, 1]), null);
+  assert.equal(t.partContaining({ type: 'Point', coordinates: [1, 1] }, [1, 1]), null);
 });
