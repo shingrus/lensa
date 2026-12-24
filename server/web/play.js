@@ -213,6 +213,7 @@ export function initPlay({ getPlayer, getPlaces, onLightChange, onCollect }) {
       h('div', { class: 'foe-card' }, drawMonster(place, seen), h('div', {},
         h('p', {}, h('b', {}, `${shadowName(place)}, level ${level}`), ` (hits for ${game.hitRange(level)}) · health ${game.shadow(level).health}`),
         h('p', {}, h('b', {}, HARDNESS[seen - 1])),
+        h('p', {}, `Shadow ${game.beatenOf(progress, place.id) + 1} of ${game.SHADOWS_PER_LIGHT}`),
         h('p', {}, `Reward: ${rewardText(place)} · ${level * game.XP_PER_SHADOW_LEVEL} XP`))),
       h('div', { class: 'msg' }, distanceText(place)),
       button('Fight', () => startBattle(place), { class: 'wide', disabled: !game.canFight(place, getPlayer()), 'data-key': 'fight' }),
@@ -343,8 +344,10 @@ export function initPlay({ getPlayer, getPlaces, onLightChange, onCollect }) {
       h('div', { class: 'track' }, h('div', { class: 'fill', style: `width:${value / max * 100}%` })));
   }
 
-  function claimWin() {
-    const result = game.claimWin(progress, battle.fight, battle.place);
+  // Takes the reward once the fight is over, won or lost.
+  function claimReward() {
+    const { fight, place } = battle;
+    const result = fight.over === 'lose' ? game.claimLoss(progress, fight) : game.claimWin(progress, fight, place);
     if (!result.reward) return;
     battle.reward = result.reward;
     save(result.progress);
@@ -376,7 +379,7 @@ export function initPlay({ getPlayer, getPlaces, onLightChange, onCollect }) {
       twin: `${name}: your next attack does double damage.`,
     }[key];
     save(game.spendPotion(progress, key));
-    claimWin();
+    claimReward();
     // Before the redraw, so each die still shows its old number when it jumps.
     if (key === 'tide' || key === 'fate') battle.view.dice.forEach(jump);
     renderBattle();
@@ -405,7 +408,7 @@ export function initPlay({ getPlayer, getPlaces, onLightChange, onCollect }) {
     battle.message = `You hit for ${dealt}: ${formula}.` + (!shadowDice.length ? ''
       : ` ${name} rolled ${rollText(fight.last)}` + (blocked ? '. Stone blocked it.' : halved ? `, halved to ${taken}.` : ` and hit for ${taken}.`)) +
       (mirrored ? ` Mirror returned ${mirrored}.` : '');
-    claimWin();
+    claimReward();
     renderBattle();
     if (fight.over === 'lose') react($('battle-card').querySelector('.foe-body'), { dealt: 0, taken });
     if (fight.over) return;
@@ -498,11 +501,16 @@ export function initPlay({ getPlayer, getPlaces, onLightChange, onCollect }) {
   function overView() {
     const { fight, reward, place } = battle;
     const monster = defeated => h('div', { class: 'foe' }, h('div', { class: 'foe-body' }, drawMonster(place, battle.look, { defeated })));
+    const xpLines = reward ? [
+      h('p', {}, h('b', {}, `+${reward.xp} XP`)), levelBar(progress.xp),
+      reward.newLevel ? h('p', { class: 'won' }, `Level ${reward.newLevel}! ${reward.gained}`) : null,
+    ] : null;
     if (fight.over === 'lose') {
       return [
         h('h2', {}, `${shadowName(place)} wins`),
         monster(false),
         h('p', {}, battle.message),
+        xpLines,
         fight.practice ? h('p', {}, 'Practice used today.') : [
           button('Try again', () => startBattle(place), { class: 'wide', disabled: !game.canFight(place, getPlayer()) }),
           h('div', { class: 'msg' }, distanceText(place)),
@@ -510,13 +518,16 @@ export function initPlay({ getPlayer, getPlaces, onLightChange, onCollect }) {
         button('Close', endBattle, { class: 'ghost wide' }),
       ];
     }
+    // 0 after the last Shadow of a set.
+    const beaten = fight.practice ? 0 : game.beatenOf(progress, place.id);
+    const next = beaten > 0 && game.canFight(place, getPlayer());
     return [
       h('h2', {}, fight.practice ? '✨ Practice won!' : '✨ You won!'),
       monster(true),
       h('p', {}, fight.practice ? battle.message
+        : beaten ? `${battle.message} ${beaten} of ${game.SHADOWS_PER_LIGHT} Shadows beaten here.`
         : `${battle.message} ${placeName(place)} is lit, light level ${game.lightOf(progress, place.id)}.`),
-      reward ? [h('p', {}, h('b', {}, `+${reward.xp} XP`)), levelBar(progress.xp)] : null,
-      reward?.newLevel ? h('p', { class: 'won' }, `Level ${reward.newLevel}! ${reward.gained}`) : null,
+      xpLines,
       reward ? h('p', {}, reward.ingredient ? `Ingredient: ${game.INGREDIENTS[reward.ingredient]}` : 'No ingredient this time.') : null,
       reward?.piece && !reward.newRecipe ? h('p', {},
         `Recipe piece: ${game.RECIPES[reward.piece].name} (${progress.pieces[reward.piece]}/${game.RECIPES[reward.piece].pieces})`) : null,
@@ -524,7 +535,8 @@ export function initPlay({ getPlayer, getPlaces, onLightChange, onCollect }) {
         h('p', { class: 'won' }, `New recipe: ${game.RECIPES[reward.newRecipe].name}! ${game.RECIPES[reward.newRecipe].icon}`),
         h('p', {}, `${needsText(reward.newRecipe)}: ${game.RECIPES[reward.newRecipe].effect}`),
       ] : null,
-      button('Close', endBattle, { class: 'wide' }),
+      next ? button('Next Shadow', () => startBattle(place), { class: 'wide' }) : null,
+      button('Close', endBattle, { class: next ? 'ghost wide' : 'wide' }),
     ];
   }
 

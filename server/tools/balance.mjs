@@ -7,17 +7,20 @@
 //
 // Everything is calculated exactly, with no random sampling. It assumes no potions (so no Twin), the
 // player hitting first, and rerolls chosen to give the most expected damage in the turn ("best"; that
-// is not always the best way to win the fight). Expected turns count lost fights too.
+// is not always the best way to win the fight). Expected turns count lost fights too. "hits" is the
+// expected number of the player's attacks to take down the Shadow of the same level, however long the
+// player would survive.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import * as game from '../web/game.js';
 
 // The chance to beat the Shadow of the same level that --tune aims for, by level.
-export const TARGETS = { 1: 0.95, 2: 0.9, 3: 0.85, 4: 0.8, other: 0.7 };
+export const TARGETS = { 1: 1, 2: 1, 3: 1, 4: 0.9, 5: 0.8, other: 0.7 };
 export const targetFor = level => TARGETS[level] ?? TARGETS.other;
 
 const FACES = [1, 2, 3, 4, 5, 6];
 const POLICY_LEVELS = [1, 5, 10, 20];
+const HAND_SET_LEVELS = 3; // --tune keeps these Shadows as they are in game.js
 const MARKED_CHANGE = 0.02; // in a win chance, for --compare
 
 const sum = list => list.reduce((a, b) => a + b, 0);
@@ -64,6 +67,18 @@ export function turnDamage({ dice, rerolls, damage }, policy = 'best') {
 }
 
 // --- a fight ---
+
+// The expected number of attacks until their summed damage reaches the health.
+function expectedAttacks(health, { chances }) {
+  const missed = chances.find(([dealt]) => dealt === 0)?.[1] ?? 0;
+  const attacks = [0]; // indexed by the health left
+  for (let left = 1; left <= health; left++) {
+    let expected = 1;
+    for (const [dealt, chance] of chances) if (dealt > 0 && dealt < left) expected += chance * attacks[left - dealt];
+    attacks.push(expected / (1 - missed));
+  }
+  return attacks[health];
+}
 
 // The chance of each hit of a Shadow with these dice.
 function hitChances({ dice, plus }) {
@@ -123,12 +138,12 @@ function tuningStats(level) {
   return { dice: 5, rerolls: 5, health: Math.round(before.health * 1.13), damage: before.damage + 3 };
 }
 
-// A Shadow that hits for a quarter of the player's health on average, with the most health that still
-// leaves the player of its level the target chance to win.
+// A Shadow that hits for a quarter of the player's health on average (more at levels 4 and 5, with
+// one die), with the most health that still leaves the player of its level the target chance to win.
 export function tunedShadow(level) {
   const stats = tuningStats(level);
-  const mean = stats.health / 4;
-  const dice = mean < 7 ? 1 : mean < 12 ? 2 : mean < 19 ? 3 : mean < 27 ? 4 : 5;
+  const mean = stats.health / ({ 4: 3, 5: 3.5 }[level] ?? 4);
+  const dice = level <= 5 || mean < 7 ? 1 : mean < 12 ? 2 : mean < 19 ? 3 : mean < 27 ? 4 : 5;
   const plus = Math.max(0, Math.round(mean - 3.5 * dice));
   const at = fightSolver(stats.health, turnDamage(stats), hitChances({ dice, plus }));
   let health = 1;
@@ -137,7 +152,8 @@ export function tunedShadow(level) {
 }
 
 function shadowTable() {
-  const rows = range(1, game.MAX_SHADOW).map(level => `[${tunedShadow(level).join(', ')}],`);
+  const row = level => level <= HAND_SET_LEVELS ? game.SHADOWS[level - 1] : tunedShadow(level);
+  const rows = range(1, game.MAX_SHADOW).map(level => `[${row(level).join(', ')}],`);
   const lines = range(0, Math.ceil(rows.length / 8) - 1).map(i => `  ${rows.slice(i * 8, i * 8 + 8).join(' ')}`);
   return ['export const SHADOWS = [', ...lines, '];'].join('\n');
 }
@@ -183,6 +199,7 @@ export function levelRow(level) {
       below1: against(level - 1)?.win ?? null,
     },
     turns: same.turns,
+    hits: expectedAttacks(game.shadow(level).health, turn),
     target: targetFor(level),
   };
 }
@@ -221,9 +238,10 @@ function reportText({ hands, levels, policies }) {
     ...hands.map(handText),
     'b. Levels: win chances are against a Shadow of the same level, 1 or 2 above, and 1 below',
     table([
-      ['level', 'dice', 'rerolls', 'health', 'bonus', 'damage', 'Shadow', 'hits', 'same', '+1', '+2', '-1', 'turns', 'target'],
-      ...levels.map(r => [r.level, r.dice, r.rerolls, r.health, r.bonus, r.damage.toFixed(1), r.shadowHealth, r.hit,
-        percent(r.win.same), percent(r.win.above1), percent(r.win.above2), percent(r.win.below1), r.turns.toFixed(2), percent(r.target)]),
+      ['level', 'same', '+1', '+2', 'hits', 'dice', 'rerolls', 'health', 'bonus', 'damage', 'Shadow', 'Shadow hits', '-1', 'turns', 'target'],
+      ...levels.map(r => [r.level, percent(r.win.same), percent(r.win.above1), percent(r.win.above2), r.hits.toFixed(1),
+        r.dice, r.rerolls, r.health, r.bonus, r.damage.toFixed(1), r.shadowHealth, r.hit,
+        percent(r.win.below1), r.turns.toFixed(2), percent(r.target)]),
     ]),
     'c. Win chance against the same level, by how the player rerolls',
     table([['level', ...Object.keys(POLICIES)], ...policies.map(r => [r.level, ...Object.keys(POLICIES).map(p => percent(r[p]))])]),
@@ -232,13 +250,14 @@ function reportText({ hands, levels, policies }) {
 
 export function compareText(before, after) {
   const change = (a, b, show) => `${show(a)} → ${show(b)}`;
-  const one = n => n.toFixed(1), two = n => n.toFixed(2);
+  const one = n => n === undefined ? '—' : n.toFixed(1), two = n => n.toFixed(2);
   const moved = (a, b) => a !== null && b !== null && Math.abs(a - b) > MARKED_CHANGE;
   const levels = after.levels.map(now => {
     const was = before.levels.find(r => r.level === now.level);
-    if (!was) return [now.level, 'new', '', '', '', '', ''];
+    if (!was) return [now.level, 'new', '', '', '', '', '', ''];
     const chances = ['same', 'above1', 'above2'];
-    return [now.level, change(was.damage, now.damage, one), ...chances.map(k => change(was.win[k], now.win[k], percent)),
+    return [now.level, ...chances.map(k => change(was.win[k], now.win[k], percent)),
+      change(was.hits, now.hits, one), change(was.damage, now.damage, one),
       change(was.turns, now.turns, two), chances.some(k => moved(was.win[k], now.win[k])) ? '*' : ''];
   });
   const hands = after.hands.map(now => {
@@ -252,7 +271,7 @@ export function compareText(before, after) {
   });
   return [
     `Levels, before → after. * marks a win chance that moved by more than ${MARKED_CHANGE * 100} points.`,
-    table([['level', 'damage', 'same', '+1', '+2', 'turns', ''], ...levels]),
+    table([['level', 'same', '+1', '+2', 'hits', 'damage', 'turns', ''], ...levels]),
     'Damage ranges of hands that changed',
     ...hands,
   ].join('\n\n');

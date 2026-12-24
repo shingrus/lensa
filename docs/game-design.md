@@ -11,24 +11,29 @@ collect an ingredient, brew a potion, use it in a harder fight.
 ### Places and Shadows
 
 - You can fight at a place within 60 m of you, measured in a straight line.
-- Shadow levels match player levels and go up to 22. Each is tuned so that a player of the same level
-  wins 95% of the time at level 1, then 90%, 85% and 80%, and 70% from level 5.
-- A place has no fixed level. Its Shadow is one level above the highest you have beaten there, but never
-  below your level and never more than 2 above it.
-- A win gives 10 XP for each level of the Shadow.
+- Shadow levels match player levels and go up to 22. A player of the same level can hardly lose at
+  levels 1 to 3 (hand-set), then wins 90% of the time at level 4, 80% at level 5 and 70% from level 6.
+- A place has no fixed level. Its Shadow is one level above its light level, but never below your level
+  and never more than 2 above it.
+- **It takes 3 Shadows to raise a place's light level.** Each real win there counts 1 and gives its XP,
+  ingredient and recipe piece as usual. The third lights the place to the level of that Shadow, and the
+  count starts again. The count belongs to the place, so it is kept if your level changes which Shadow
+  waits there. A loss, leaving or a practice fight doesn't change it. The place card shows which Shadow
+  is next, and after a win "Next Shadow" starts the next one at once.
+- A win gives 10 XP for each level of the Shadow. A lost fight gives a fifth of that, rounded up.
 - Each Shadow's look and name are generated from the place's coordinates (to 5 decimals). A Shadow above
   your level looks bigger and meaner. The code is `server/web/monster.js`.
 
 Chance to win with the best rerolls and no potions, from `server/tools/balance.mjs`. New players win
-clearly less often, which is why the first levels are easy.
+clearly less often from level 5, which is one reason the first levels are easy.
 
 | Your level | Avg damage a turn | Shadow of your level | 1 above | 2 above | Turns |
 | --- | --- | --- | --- | --- | --- |
-| 1 | 30 | 95% | 75% | 52% | 2.9 |
-| 2 | 31 | 90% | 73% | 45% | 3.6 |
-| 3 | 35 | 85% | 62% | 3% | 3.8 |
-| 4 | 36 | 80% | 10% | 4% | 3.9 |
-| 5 | 56 | 70% | 52% | 38% | 4.0 |
+| 1 | 30 | 100% | 100% | 98% | 1.5 |
+| 2 | 31 | 100% | 100% | 68% | 1.7 |
+| 3 | 35 | 100% | 81% | 10% | 2.3 |
+| 4 | 36 | 90% | 22% | 4% | 2.8 |
+| 5 | 56 | 80% | 52% | 38% | 3.4 |
 | 6 | 58 | 70% | 56% | 34% | 4.1 |
 | 7 | 64 | 70% | 49% | 30% | 4.1 |
 | 8 | 66 | 70% | 50% | 9% | 4.1 |
@@ -52,11 +57,11 @@ has the extra die: see levels 3, 4, 8 and 9 in the table.
 
 | Shadow level | Health | Hits for |
 | --- | --- | --- |
-| 1 | 70 | 3–8 |
-| 2 | 98 | 3–8 |
-| 3 | 120 | 3–8 |
-| 4 | 127 | 4–9 |
-| 5 | 212 | 4–9 |
+| 1 | 25 | 1–6 |
+| 2 | 35 | 1–6 |
+| 3 | 60 | 3–8 |
+| 4 | 83 | 6–11 |
+| 5 | 169 | 5–10 |
 | 6 | 227 | 2–12 |
 | 7 | 253 | 2–12 |
 | 8 | 262 | 3–13 |
@@ -82,6 +87,8 @@ has the extra die: see levels 3, 4, 8 and 9 in the table.
   share one reroll counter, new every turn, and one die can take several rerolls. Attack at any time.
 - If the Shadow survives your attack, it rolls its dice and hits back. Potions can block, halve or
   return that hit. At 0 health you lose, and you can try again at once.
+- A loss gives 20% of the XP a win over that Shadow would, rounded up, and can raise your level. It gives no
+  ingredient or recipe piece, and doesn't count towards the place's light. Leaving a fight gives nothing.
 
 Damage is the sum of all your dice, plus the bonus of your hand, plus your level's damage bonus. A
 better hand never does less than a worse one.
@@ -102,30 +109,31 @@ better hand never does less than a worse one.
 
 ### Lit places
 
-Beating a Shadow lights the place. A lit place has a **light level**: the highest Shadow you have
-beaten there. A brighter glow on the map means a higher level.
+Beating 3 Shadows at a place lights it. A lit place has a **light level**: the level of the Shadow that
+completed its last set of 3. A brighter glow on the map means a higher level.
 
 A lit place gives you three things:
 
 - **A daily ingredient.** Once a day, when you come within 60 m, with no fight: 1, plus 1 more for every
   5 light levels.
 - **A practice fight**, once a day, from anywhere.
-- **A stronger Shadow** to beat on the spot, which raises the light level.
+- **Stronger Shadows** to beat on the spot; every 3 raise the light level.
 
 ### Practice fight
 
 For playing at home. Real progress still needs a walk.
 
 - At any place you have lit, from anywhere, once per place per day.
-- Against the highest Shadow you have beaten there, never a stronger one.
+- Against a Shadow of the place's light level, never a stronger one.
 - A win gives a quarter of the XP of a real win, rounded up, and the place's ingredient on half of the wins.
-  No recipe pieces, and the light level doesn't rise.
+  No recipe pieces, and the light level doesn't rise. A lost practice fight gives nothing.
 - Potions can be used and are spent as usual.
 - The day's practice fight is used up when it starts, so a loss or leaving uses it too.
 
 | | Real fight at the place | Practice fight from home |
 | --- | --- | --- |
-| XP, for example | 40 | 10 |
+| XP for a win, for example | 40 | 10 |
+| XP for a loss | 8 | none |
 | Ingredient | always 1 | 1 on about half of the wins |
 | Recipe piece | sometimes | never |
 
@@ -179,7 +187,23 @@ A potion is gone when you use it, even if you lose, leave or refresh. Unused one
 
 ### Player levels
 
-20 levels. Going from level n to n+1 costs n x 40 XP, which is 4 wins against a Shadow of your level.
+20 levels, 21760 XP in all. The costs follow fights = 1 + 3 ln(level) + 0.5 level, counting fights
+against a Shadow of your level, won at the target chance, with the XP of the lost ones: 2 at level 1,
+8 at level 5, 19 at level 19, about 230 to level 20.
+
+| Level | XP to the next | Level | XP to the next |
+| --- | --- | --- | --- |
+| 1 | 15 | 11 | 1150 |
+| 2 | 80 | 12 | 1320 |
+| 3 | 175 | 13 | 1510 |
+| 4 | 265 | 14 | 1700 |
+| 5 | 350 | 15 | 1900 |
+| 6 | 430 | 16 | 2110 |
+| 7 | 550 | 17 | 2335 |
+| 8 | 685 | 18 | 2565 |
+| 9 | 830 | 19 | 2805 |
+| 10 | 985 |  |  |
+
 Dice and rerolls come only from levels, so nobody is stuck through bad luck.
 
 | Level | Reward | Dice | Rerolls | Health | Damage bonus |
@@ -210,7 +234,7 @@ Dice and rerolls come only from levels, so nobody is stuck through bad luck.
 | Decision | Why |
 | --- | --- |
 | Poker hands: all the dice plus a bonus for the hand | With sum and multiplier rules, a pair of 2s did less than a single 6, although a pair is rarer. Counting only the dice in the hand was tried first, but it wasted the other dice and read badly ("5 + (2 + 2)") |
-| The first levels are easy: 95%, 90%, 85%, 80% against a Shadow of your level | At 70% from the start, a new player lost about every second fight |
+| The first three levels can hardly be lost, fights start at 1-2 turns | The first fights were too long and too slow for a new player |
 | One reroll counter shared by all dice | Every reroll is a choice between dice |
 | 3 dice at the start, a 4th at level 5, a 5th at level 10 | A new die is the big reward: average damage per turn goes from about 21 to 38 to 60. Rerolls are the small rewards between |
 | 20 player levels with small steps | Numbers stay readable: at level 20, health is 111 and the damage bonus +35 |
@@ -230,6 +254,9 @@ Dice and rerolls come only from levels, so nobody is stuck through bad luck.
 | Progress is saved only in the browser | No server changes were wanted for the prototype. It doesn't follow you to another device and can be edited to cheat |
 | Sessions stay in Postgres, not Redis | One less service to run, and no speed problem to solve. Look again when there are live features or several servers |
 | Up to 7 places per map tile, raised from 5 | More to do on a walk; about 40% more places in central Munich and London |
+| Level costs follow fights = 1 + 3 ln(level) + 0.5 level: 2 fights for level 1, 8 at level 5, 19 at level 19, about 230 to level 20 | Fast first levels, slowing down by level 4-5; replaces 40 x level and the 10% growth |
+| 3 Shadows per light level | More short fights at one place |
+| A loss gives 20% of a win's XP | A try at a hard Shadow is no longer wasted; losing on purpose earns 3 to 4 times less per turn than normal play |
 
 ## Balance
 
@@ -246,16 +273,18 @@ node tools/balance.mjs --tune                  # Shadow numbers that meet the ta
 `tools/balance.test.mjs` fails when a level's chance against its own Shadow is more than 2 points from
 its target.
 
-- Each Shadow's health is the highest at which a player of its level still meets the target, with hits
-  that take about a quarter of that player's health. Fights last about 4 turns, under 3 at level 1.
+- The Shadows of levels 1 to 3 are set by hand, and `--tune` leaves them as they are. From level 4 each
+  Shadow's health is the highest at which a player of its level still meets the target, with hits that
+  take about a third of that player's health at level 4, 1/3.5 at level 5 and a quarter from level 6.
+  Fights last under 2 turns at levels 1 and 2, and about 4 from level 6.
 - **Problem: choices are almost automatic.** "Keep the matching dice, reroll another" wins about as
-  often as perfect play (level 1: 95% against 95%, level 5: 63% against 70%, level 10: 70% against 70%, level 20: 68% against 70%).
+  often as perfect play (level 1: 100% against 100%, level 5: 76% against 80%, level 10: 70% against 70%, level 20: 68% against 70%).
   The game mostly rewards luck, not thinking.
 
 ## Long-term goal: light your city
 
-**Not built yet.** Levels end at 20, which takes about 110 fights: a weekend for a keen player, about
-3 weeks at a few fights a day. The map doesn't end, so the long-term goal is to light it.
+**Not built yet.** Levels end at 20, which takes about 230 fights: about
+2.5 months at a few fights a day. The map doesn't end, so the long-term goal is to light it.
 
 ### Territory map
 
@@ -289,12 +318,23 @@ Places lit, golden squares, your brightest place, and your achievements.
    found on the map; Shadows with weaknesses.
 2. The "try your luck" fight against a Shadow 3 or more levels above you, and its prize. Not built.
 3. Whether a new Shadow should take time to appear after a win. Now it is there at once, so nothing
-   limits real fights. One real fight per place per day would tie progress to walking: about a month
+   limits real fights. One real fight per place per day would tie progress to walking: 1 to 2 months
    to level 20 with 5 to 10 places on a daily route.
 4. Potions have fixed numbers (Tonic heals 6, Thunder does 20), which become weak at high levels.
 5. The level and Shadow tables, XP and practice rewards are first guesses from simulation, not yet played.
    The Shadows just before a new die (see Places and Shadows) are much too hard.
 6. A reward for level 20.
+
+- **Weak damage potions (to come back to).** Measured with the all-dice rule: against a Shadow of your
+  level, Ember adds 3–5 points of win chance and Thunder 8–11 from level 5, while Tonic adds 15–20 and
+  Titan 21–26. Idea: Ember and Thunder take a share of the Shadow's full health instead of a fixed
+  number, tuned so Ember adds about 10 points and Thunder about 20.
+- **Ingredients for a loss (to come back to).** Idea: a lost real fight gives the place's ingredient
+  half of the time, like a practice win. At a 70% win chance that is 0.85 ingredients a fight
+  instead of 0.7.
+- **Roll against roll (calculated, not chosen).** Both sides roll and only the loser of the turn takes
+  damage. Taking the difference changed little; taking the full roll made rerolls worth 4–12 points
+  of win chance but needs much bigger health bars and swings more.
 
 ## Maybe later
 

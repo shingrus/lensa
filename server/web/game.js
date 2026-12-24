@@ -12,16 +12,22 @@ export const PLAYER_LEVELS = [
   [5, 5, 68, 23], [5, 5, 77, 26], [5, 5, 87, 29], [5, 5, 98, 32], [5, 5, 111, 35],
 ];
 export const MAX_LEVEL = PLAYER_LEVELS.length;
-export const XP_PER_LEVEL = 40; // going from player level n to n+1 costs n times this
+// XP to go from player level n to n+1, for n from 1.
+export const LEVEL_COSTS = [
+  15, 80, 175, 265, 350, 430, 550, 685, 830, 985,
+  1150, 1320, 1510, 1700, 1900, 2110, 2335, 2565, 2805,
+];
 // Shadow levels from 1: [health, hit dice, hit plus]. A hit is the sum of the dice plus `plus`.
 export const SHADOWS = [
-  [70, 1, 2], [98, 1, 2], [120, 1, 2], [127, 1, 3], [212, 1, 3], [227, 2, 0], [253, 2, 0], [262, 2, 1],
+  [25, 1, 0], [35, 1, 0], [60, 1, 2], [83, 1, 5], [169, 1, 4], [227, 2, 0], [253, 2, 0], [262, 2, 1],
   [271, 2, 2], [371, 2, 2], [362, 2, 4], [382, 2, 5], [395, 3, 3], [403, 3, 5], [429, 3, 5], [442, 3, 7],
   [474, 4, 5], [473, 4, 8], [480, 4, 11], [512, 5, 10], [511, 5, 14], [524, 5, 18],
 ];
 export const MAX_SHADOW = SHADOWS.length;
+export const SHADOWS_PER_LIGHT = 3; // real wins at a place for each new light level
 export const XP_PER_SHADOW_LEVEL = 10; // for a real win
 export const PRACTICE_XP_SHARE = 4; // a practice win gives a quarter of that, rounded up
+export const LOSS_XP_SHARE = 0.2; // a lost real fight gives this much of a win's XP, rounded up
 export const PRACTICE_INGREDIENT_CHANCE = 0.5;
 export const DAILY_LIGHT_STEP = 5; // one more daily ingredient for every so many light levels
 // What a hand adds to the sum of all the dice.
@@ -87,11 +93,13 @@ export function ingredientFor(place, rng = Math.random) {
 
 // --- player level ---
 
+export const levelCost = n => LEVEL_COSTS[n - 1];
+
 // `into` is the XP earned towards the next level and `needed` what that level costs, 0 at the cap.
 export function playerLevel(xp) {
   let level = 1, into = xp;
-  while (level < MAX_LEVEL && into >= XP_PER_LEVEL * level) into -= XP_PER_LEVEL * level++;
-  return level < MAX_LEVEL ? { level, into, needed: XP_PER_LEVEL * level } : { level, into: 0, needed: 0 };
+  while (level < MAX_LEVEL && into >= levelCost(level)) into -= levelCost(level++);
+  return level < MAX_LEVEL ? { level, into, needed: levelCost(level) } : { level, into: 0, needed: 0 };
 }
 
 export function levelStats(level) {
@@ -270,8 +278,9 @@ export function newProgress() {
     ingredients: { ...zeros(Object.keys(INGREDIENTS)), herb: STARTER_HERBS },
     pieces: zeros(Object.keys(RECIPES)),
     potions: zeros(Object.keys(RECIPES)),
-    // place id -> { light, practiced, collected }: the highest Shadow level beaten there, and the days
-    // ('YYYY-MM-DD') of the last practice fight and daily ingredient. No entry means not lit.
+    // place id -> { light, beaten, practiced, collected }: the light level, the Shadows beaten towards
+    // the next one, and the days ('YYYY-MM-DD') of the last practice fight and daily ingredient.
+    // A place with no light isn't lit.
     places: {},
     xp: 0,
   };
@@ -289,12 +298,16 @@ export function restoreProgress(data) {
     }
   }
   for (const [id, saved] of Object.entries(data?.places ?? {})) {
-    const light = saved?.light;
-    if (!Number.isInteger(light) || light < 1 || light > MAX_SHADOW) continue;
-    progress.places[id] = { light };
-    for (const key of ['practiced', 'collected']) {
-      if (/^\d{4}-\d{2}-\d{2}$/.test(saved[key])) progress.places[id][key] = saved[key];
+    const { light, beaten } = saved ?? {};
+    const place = {};
+    if (Number.isInteger(light) && light >= 1 && light <= MAX_SHADOW) {
+      place.light = light;
+      for (const key of ['practiced', 'collected']) {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(saved[key])) place[key] = saved[key];
+      }
     }
+    if (Number.isInteger(beaten) && beaten > 0 && beaten < SHADOWS_PER_LIGHT) place.beaten = beaten;
+    if (Object.keys(place).length) progress.places[id] = place;
   }
   // Older saves only list the places won: they are lit at level 1.
   const won = Object.entries(data?.won ?? {}).filter(([, value]) => value === true);
@@ -306,6 +319,9 @@ export function restoreProgress(data) {
 
 // 0 for a place that isn't lit.
 export const lightOf = (progress, id) => progress.places[id]?.light ?? 0;
+
+// Shadows beaten there towards the next light level.
+export const beatenOf = (progress, id) => progress.places[id]?.beaten ?? 0;
 
 // The level of the Shadow waiting at a place: one above its light, but from the player's level to two
 // above it.
@@ -323,6 +339,14 @@ export function canFight(place, playerPos) {
 export const canPractice = (progress, id, today) => lightOf(progress, id) > 0 && progress.places[id].practiced !== today;
 
 const mark = (progress, id, values) => ({ ...progress, places: { ...progress.places, [id]: { ...progress.places[id], ...values } } });
+
+// Counts a real win at a place. The last Shadow of the set lights it to that Shadow's level.
+function countShadow(progress, id, level) {
+  const beaten = beatenOf(progress, id) + 1;
+  if (beaten < SHADOWS_PER_LIGHT) return mark(progress, id, { beaten });
+  const { beaten: _, ...place } = progress.places[id] ?? {};
+  return { ...progress, places: { ...progress.places, [id]: { ...place, light: level } } };
+}
 
 // Uses up the day's practice fight at a place, as the fight starts.
 export const usePractice = (progress, id, today) => canPractice(progress, id, today) ? mark(progress, id, { practiced: today }) : progress;
@@ -364,6 +388,20 @@ export function spendPotion(progress, potion) {
   return { ...progress, potions: { ...progress.potions, [potion]: progress.potions[potion] - 1 } };
 }
 
+// The level fields of a reward, for XP going from `from` to `to`.
+function levelUp(from, to) {
+  const before = playerLevel(from).level, after = playerLevel(to).level;
+  return { newLevel: after > before ? after : null, gained: after > before ? levelGains(after, before) : null };
+}
+
+// XP for a real fight that has just been lost. Returns { progress, reward }; reward is null for any
+// other fight. Call it once for a fight.
+export function claimLoss(progress, fight) {
+  if (fight.over !== 'lose' || fight.practice) return { progress, reward: null };
+  const xp = Math.ceil(fight.level * XP_PER_SHADOW_LEVEL * LOSS_XP_SHARE);
+  return { progress: { ...progress, xp: progress.xp + xp }, reward: { xp, ...levelUp(progress.xp, progress.xp + xp) } };
+}
+
 // Rewards a fight that has just been won, whether by an attack, a potion or Mirror. Returns
 // { progress, reward }; reward is null if the fight isn't won. Call it once for a fight.
 export function claimWin(progress, fight, place, rng = Math.random) {
@@ -373,15 +411,11 @@ export function claimWin(progress, fight, place, rng = Math.random) {
   const xp = practice ? Math.ceil(full / PRACTICE_XP_SHARE) : full;
   const ingredient = !practice || rng() < PRACTICE_INGREDIENT_CHANCE ? ingredientFor(place, rng) : null;
   const next = {
-    ...(practice ? progress : mark(progress, place.id, { light: level })),
+    ...(practice ? progress : countShadow(progress, place.id, level)),
     ingredients: ingredient ? gain(progress, ingredient, 1) : progress.ingredients,
     xp: progress.xp + xp,
   };
-  const before = playerLevel(progress.xp).level, after = playerLevel(next.xp).level;
-  const reward = {
-    ingredient, piece: null, newRecipe: null, xp,
-    newLevel: after > before ? after : null, gained: after > before ? levelGains(after, before) : null,
-  };
+  const reward = { ingredient, piece: null, newRecipe: null, xp, ...levelUp(progress.xp, next.xp) };
   const unfinished = searching(progress);
   if (!practice && unfinished.length && rng() < PIECE_CHANCE) {
     reward.piece = pick(unfinished, rng);

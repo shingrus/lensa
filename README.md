@@ -51,7 +51,8 @@ Open http://localhost:3000. No sign-in is needed, and progress is saved in the b
    press Fight. Your dice are rolled, 3 at first; tap one to reroll it. All the dice share the rerolls shown under
    them. Then attack: all your dice count, and poker hands such as a pair, a straight or a full house add a bonus. If the Shadow survives, it
    rolls its own dice and hits back.
-3. **Collect.** A win lights the place and gives XP, an ingredient, and sometimes a recipe piece. XP raises your level
+3. **Collect.** A win gives XP, an ingredient, and sometimes a recipe piece; a loss gives a little XP. The third Shadow you beat
+   at a place lights it, and every 3 more raise its light level. XP raises your level
    (up to 20), which brings more dice, rerolls, health and damage. A lit place then has a stronger Shadow waiting,
    gives its ingredient once a day when you come near, and offers one practice fight a day from anywhere.
 4. **Brew.** Open **Base**. **Brew** lists the potions you know how to make, and a dot on the button means one can be

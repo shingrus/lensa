@@ -11,6 +11,8 @@ const faces = (...dice) => seq(...dice.map(face));
 const withDice = (level, dice, potions = {}, player = 1) => ({ ...g.newFight(level, potions, Math.random, player), dice });
 // Every roll of this many dice.
 const rolls = count => count ? rolls(count - 1).flatMap(dice => [1, 2, 3, 4, 5, 6].map(d => [...dice, d])) : [[]];
+// All the XP it takes to reach a level.
+const totalXp = level => Array.from({ length: level - 1 }, (_, i) => g.levelCost(i + 1)).reduce((a, b) => a + b, 0);
 const lit = (light, more = {}) => ({ ...g.newProgress(), places: { 1: { light } }, ...more });
 const won = (level, more = {}) => ({ level, practice: false, over: 'win', ...more });
 const DAY = '2026-12-23';
@@ -66,7 +68,7 @@ test('no roll of a better hand does less than any roll of a worse one, for every
 
 test('the Shadow table', () => {
   assert.equal(g.MAX_SHADOW, 22);
-  assert.deepEqual(g.shadow(1), { health: 70, dice: 1, plus: 2 });
+  assert.deepEqual(g.shadow(1), { health: 25, dice: 1, plus: 0 });
   assert.deepEqual(g.shadow(22), { health: 524, dice: 5, plus: 18 });
 });
 
@@ -143,19 +145,43 @@ test('every recipe can be discovered, and then nothing more drops', () => {
   assert.equal(g.claimWin(progress, won(1), { id: ++id, category: 'nature' }, seq()).reward.piece, null);
 });
 
-test('a win lights the place to the Shadow level, and the next Shadow waits at once', () => {
+test('the third real win lights the place to the Shadow level, and starts the count again', () => {
   const place = { id: 7, category: 'food' };
-  const first = g.claimWin(g.newProgress(), won(1), place, seq(0.9));
-  assert.deepEqual(first.progress.places, { 7: { light: 1 } });
+  const win = (progress, level, more) => g.claimWin(progress, won(level, more), place, seq(0.9));
+  const first = win(g.newProgress(), 1);
+  assert.deepEqual(first.progress.places, { 7: { beaten: 1 } });
   assert.deepEqual([first.reward.xp, first.reward.ingredient, first.progress.ingredients.water], [10, 'water', 1]);
-  assert.equal(g.waitingLevel(first.progress, 7), 2);
-  const second = g.claimWin(first.progress, won(2), place, seq(0.9));
-  assert.equal(g.lightOf(second.progress, 7), 2);
-  assert.equal(second.progress.xp, 30);
+  const second = win(first.progress, 1);
+  assert.deepEqual(second.progress.places, { 7: { beaten: 2 } });
+  assert.equal(g.lightOf(second.progress, 7), 0);
+  const third = win(second.progress, 2);
+  assert.deepEqual(third.progress.places, { 7: { light: 2 } });
+  assert.equal(g.beatenOf(third.progress, 7), 0);
+  assert.deepEqual([third.progress.xp, third.progress.ingredients.water], [40, 3]);
+  assert.equal(g.waitingLevel(third.progress, 7), 3);
+  const again = win(third.progress, 3);
+  assert.deepEqual(again.progress.places, { 7: { light: 2, beaten: 1 } });
+});
+
+test('a loss, leaving and a practice win do not count towards the light', () => {
+  const progress = { ...stocked(), places: { 1: { light: 2, beaten: 2 } } };
+  const place = { id: 1, category: 'nature' };
+  assert.deepEqual(g.claimLoss(progress, { ...won(3), over: 'lose' }).progress.places, progress.places);
+  assert.deepEqual(g.claimWin(progress, { ...won(3), over: null }, place, seq()).progress.places, progress.places);
+  assert.deepEqual(g.claimWin(progress, won(2, { practice: true }), place, seq(0.9)).progress.places, progress.places);
+});
+
+test('the count is restored, and a save without it starts at none', () => {
+  const places = { 1: { beaten: 2 }, 2: { light: 4, beaten: 1, practiced: DAY } };
+  assert.deepEqual(g.restoreProgress({ places }).places, places);
+  const old = g.restoreProgress({ places: { 1: { light: 4 } } });
+  assert.equal(g.beatenOf(old, 1), 0);
+  assert.equal(g.beatenOf(g.claimWin(old, won(5), { id: 1, category: 'food' }, seq(0.9)).progress, 1), 1);
+  for (const beaten of [0, 3, -1, 1.5, '2']) assert.deepEqual(g.restoreProgress({ places: { 1: { beaten } } }).places, {});
 });
 
 test('the Shadow waiting at a place: a ladder, never below the player, two above at most', () => {
-  const at = (light, level) => g.waitingLevel({ places: light ? { 1: { light } } : {}, xp: 20 * level * (level - 1) }, 1);
+  const at = (light, level) => g.waitingLevel({ places: light ? { 1: { light } } : {}, xp: totalXp(level) }, 1);
   assert.equal(at(0, 1), 1);
   assert.equal(at(1, 1), 2);
   assert.equal(at(2, 1), 3);
@@ -329,8 +355,8 @@ test('Haze halves the next hit, rounded down', () => {
 
 test('Ember and Thunder hit at once, and can win', () => {
   const fight = withDice(2, [1, 2, 4], { ember: 1, thunder: 1 });
-  assert.equal(g.usePotion(fight, 'ember').shadowHealth, 98 - 8);
-  assert.equal(g.usePotion(fight, 'thunder').shadowHealth, 98 - 20);
+  assert.equal(g.usePotion(fight, 'ember').shadowHealth, 35 - 8);
+  assert.equal(g.usePotion(fight, 'thunder').shadowHealth, 35 - 20);
   const place = { id: 1, category: 'nature' };
   for (const [potion, health] of [['ember', 8], ['thunder', 3]]) {
     const over = g.usePotion({ ...withDice(1, [1, 2, 4], { [potion]: 1 }), shadowHealth: health }, potion);
@@ -339,7 +365,7 @@ test('Ember and Thunder hit at once, and can win', () => {
     assert.deepEqual(over.last.shadowDice, []);
     const { progress, reward } = g.claimWin(g.newProgress(), over, place, seq(0.9));
     assert.equal(reward.xp, 10);
-    assert.equal(g.lightOf(progress, place.id), 1);
+    assert.equal(g.beatenOf(progress, place.id), 1);
   }
   assert.equal(g.claimWin(g.newProgress(), fight, place, seq()).reward, null); // not over
 });
@@ -453,7 +479,7 @@ test('any number of potions can be used in one fight, without changing the count
   let fight = g.newFight(3, given);
   for (let i = 0; i < 4; i++) fight = g.usePotion(fight, 'ember');
   fight = g.usePotion(fight, 'fire', { index: 0, value: 6 });
-  assert.equal(fight.shadowHealth, 120 - 4 * 8);
+  assert.equal(fight.shadowHealth, 60 - 4 * 8);
   assert.deepEqual(fight.potions, { ember: 0, fire: 0 });
   assert.equal(g.usePotion(fight, 'ember'), fight);
   assert.deepEqual(given, { ember: 4, fire: 1 });
@@ -513,26 +539,50 @@ test('the level table', () => {
   assert.equal(g.levelGains(4, 2), '+1 reroll, +3 health, +1 damage');
 });
 
-test('XP costs: 40 times the level, up to level 20', () => {
-  assert.deepEqual(g.playerLevel(0), { level: 1, into: 0, needed: 40 });
-  assert.deepEqual(g.playerLevel(39), { level: 1, into: 39, needed: 40 });
-  assert.deepEqual(g.playerLevel(40), { level: 2, into: 0, needed: 80 });
-  assert.deepEqual(g.playerLevel(120), { level: 3, into: 0, needed: 120 });
-  assert.deepEqual(g.playerLevel(7599), { level: 19, into: 759, needed: 760 });
-  assert.deepEqual(g.playerLevel(7600), { level: 20, into: 0, needed: 0 });
+test('XP costs come from the table, up to level 20', () => {
+  assert.equal(g.LEVEL_COSTS.length, g.MAX_LEVEL - 1);
+  assert.deepEqual([1, 2, 19].map(g.levelCost), [15, 80, 2805]);
+  assert.deepEqual(g.playerLevel(0), { level: 1, into: 0, needed: 15 });
+  assert.deepEqual(g.playerLevel(14), { level: 1, into: 14, needed: 15 });
+  assert.deepEqual(g.playerLevel(15), { level: 2, into: 0, needed: 80 });
+  assert.deepEqual(g.playerLevel(95), { level: 3, into: 0, needed: 175 });
+  assert.equal(totalXp(20), 21760);
+  assert.deepEqual(g.playerLevel(21759), { level: 19, into: 2804, needed: 2805 });
+  assert.deepEqual(g.playerLevel(21760), { level: 20, into: 0, needed: 0 });
   assert.deepEqual(g.playerLevel(99999), { level: 20, into: 0, needed: 0 });
 });
 
 test('a win gives 10 XP a Shadow level, and says what a level-up gave', () => {
   const place = { id: 1, category: 'nature' };
   assert.deepEqual([3, 22].map(level => g.claimWin(stocked(), won(level), place, seq()).reward.xp), [30, 220]);
-  const { reward } = g.claimWin({ ...stocked(), xp: 30 }, won(1), place, seq());
+  const { reward } = g.claimWin({ ...stocked(), xp: 5 }, won(1), place, seq());
   assert.deepEqual([reward.newLevel, reward.gained], [2, '+3 health, +1 damage']);
   assert.equal(g.claimWin(stocked(), won(1), place, seq()).reward.newLevel, null);
 });
 
+test('a lost real fight gives a fifth of the XP of a win, rounded up, and nothing else', () => {
+  const lost = (level, extra = {}) => ({ ...won(level, extra), over: 'lose' });
+  for (const [level, xp] of [[1, 2], [2, 4], [3, 6], [19, 38]]) {
+    const progress = { ...stocked(), xp: 100 };
+    const got = g.claimLoss(progress, lost(level));
+    assert.deepEqual(got.reward, { xp, newLevel: null, gained: null });
+    assert.deepEqual(got.progress, { ...progress, xp: 100 + xp });
+  }
+  const up = g.claimLoss({ ...stocked(), xp: 13 }, lost(1)).reward;
+  assert.deepEqual([up.newLevel, up.gained], [2, '+3 health, +1 damage']);
+});
+
+test('leaving a fight and losing a practice fight give no XP', () => {
+  for (const fight of [{ ...won(3), over: null }, { ...won(3, { practice: true }), over: 'lose' }]) {
+    const progress = stocked();
+    const got = g.claimLoss(progress, fight);
+    assert.deepEqual([got.progress, got.reward], [progress, null]);
+    assert.equal(g.claimWin(progress, fight, { id: 1, category: 'nature' }, seq()).reward, null);
+  }
+});
+
 test("the Shadow's hit is its dice plus its bonus, by level", () => {
-  for (const [level, count, plus, low, high] of [[1, 1, 2, 3, 8], [6, 2, 0, 2, 12], [13, 3, 3, 6, 21]]) {
+  for (const [level, count, plus, low, high] of [[1, 1, 0, 1, 6], [6, 2, 0, 2, 12], [13, 3, 3, 6, 21]]) {
     assert.equal(g.hitRange(level), `${low}–${high}`);
     for (const [value, taken] of [[1, low], [6, high]]) {
       const hit = Array(count).fill(value);
