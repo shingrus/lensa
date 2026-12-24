@@ -1,5 +1,6 @@
 import { ACTION_RADIUS_M, CATEGORY_INGREDIENT, INGREDIENTS } from './game.js';
 import { initPlay } from './play.js';
+import { contains, paintColor, towerFeatures } from './tower.js';
 
 const LONDON = [-0.1276, 51.5072];
 const MUNICH = [11.5755, 48.1372]; // Marienplatz
@@ -78,6 +79,46 @@ let pois = new Map(); // id -> place, as last loaded
 function drawPois() {
   map.getSource('pois')?.setData({ type: 'FeatureCollection', features: [...pois.values()].map(p => (
     { type: 'Feature', properties: { ...p, light: play.light(p.id) }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } })) });
+  shown = ''; // the places or their light changed
+  showPlaces();
+}
+
+const BUILDINGS = { source: 'omt', sourceLayer: 'building' };
+const buildings = new Map(); // place id -> ids of the buildings it is in, [] on open ground
+let shown = ''; // what is painted and built now
+
+// Paints each place's building, and puts a tower on each place on open ground. A place not yet
+// looked up gets neither. Does nothing without a change, because a redraw ends in another `idle`.
+function showPlaces() {
+  if (!map.getSource('towers')) return;
+  const paint = new Map(), open = []; // building id -> { color, light }, and the places for towers
+  for (const p of pois.values()) {
+    const ids = buildings.get(p.id);
+    if (!ids) continue;
+    if (!ids.length) open.push(p);
+    const light = play.light(p.id), color = paintColor(COLORS[p.category] ?? '#999', light);
+    for (const id of ids) if (!paint.has(id) || light > paint.get(id).light) paint.set(id, { color, light });
+  }
+  const next = JSON.stringify([[...paint].map(([id, { color }]) => [id, color]).sort((a, b) => a[0] - b[0]), open.map(p => p.id).sort((a, b) => a - b)]);
+  if (next === shown) return;
+  shown = next;
+  map.removeFeatureState(BUILDINGS);
+  for (const [id, { color }] of paint) map.setFeatureState({ ...BUILDINGS, id }, { paint: color });
+  map.getSource('towers').setData({ type: 'FeatureCollection', features: open.flatMap(p => towerFeatures(p, play.light(p.id), COLORS[p.category] ?? '#999')) });
+}
+// Looks up the buildings under the places on screen; off screen there is nothing to query, which
+// would pass for open ground. A place once found in a building stays in it.
+function findBuildings() {
+  if (map.getZoom() < 14) return; // as far out as buildings are drawn
+  const { clientWidth, clientHeight } = map.getCanvas();
+  for (const p of pois.values()) {
+    const at = [p.lon, p.lat], point = map.project(at);
+    if (point.x < 0 || point.y < 0 || point.x > clientWidth || point.y > clientHeight) continue;
+    const ids = [...new Set(map.queryRenderedFeatures(point, { layers: ['building-3d'] })
+      .filter(f => f.id != null && contains(f.geometry, at)).map(f => f.id))];
+    if (ids.length || !buildings.get(p.id)?.length) buildings.set(p.id, ids);
+  }
+  showPlaces();
 }
 
 const collected = t => { $('collected').textContent = t; $('collected').hidden = false; };
@@ -85,6 +126,8 @@ const play = initPlay({ getPlayer: playerPos, getPlaces: () => pois.values(), on
 if (testWalk) setPlayer(walkPos, 'walk');
 
 map.on('load', () => {
+  // A building with a place in it takes the colour set by showPlaces.
+  map.setPaintProperty('building-3d', 'fill-extrusion-color', ['case', ['!=', ['feature-state', 'paint'], null], ['feature-state', 'paint'], map.getPaintProperty('building-3d', 'fill-extrusion-color')]);
   map.addSource('reach', { type: 'geojson', data: circle(playerPos() ?? LONDON, ACTION_RADIUS_M) });
   map.addLayer({ id: 'reach', type: 'fill', source: 'reach', paint: { 'fill-color': '#3b82f6', 'fill-opacity': 0.12 } });
   map.addLayer({ id: 'reach-line', type: 'line', source: 'reach', paint: { 'line-color': '#3b82f6', 'line-width': 2, 'line-dasharray': [2, 2] } });
@@ -97,15 +140,20 @@ map.on('load', () => {
   map.addLayer({ id: 'poi-glow', type: 'circle', source: 'pois', filter: lit, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, glow(8, 0.6), 18, glow(30, 2)], 'circle-color': '#ffd000', 'circle-blur': 0.6, 'circle-opacity': ['interpolate', ['linear'], ['get', 'light'], 1, 0.75, 10, 1], 'circle-pitch-alignment': 'map' } });
   map.addLayer({ id: 'poi-halo', type: 'circle', source: 'pois', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 4, 18, 16], 'circle-color': color, 'circle-opacity': 0.2, 'circle-pitch-alignment': 'map' } });
   map.addLayer({ id: 'poi', type: 'circle', source: 'pois', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 2.5, 18, 9], 'circle-color': ['case', lit, '#fff3a0', color], 'circle-opacity': ['case', lit, 1, 0.75], 'circle-stroke-color': ['case', lit, '#f5a800', '#fff'], 'circle-stroke-width': ['case', lit, 4, 2.5] } });
+  map.addSource('towers', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addLayer({ id: 'towers', type: 'fill-extrusion', source: 'towers', minzoom: 14, paint: { 'fill-extrusion-color': ['get', 'color'], 'fill-extrusion-base': ['get', 'base'], 'fill-extrusion-height': ['get', 'height'], 'fill-extrusion-opacity': 1, 'fill-extrusion-vertical-gradient': true } });
   map.addLayer({ id: 'poi-label', type: 'symbol', source: 'pois', minzoom: 16,
     layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': 12, 'text-offset': [0, 1.3], 'text-anchor': 'top', 'text-optional': true },
     paint: { 'text-color': '#23422f', 'text-halo-color': '#fff', 'text-halo-width': 2 } });
 
   map.on('click', onMapClick);
-  map.on('mouseenter', 'poi', () => { map.getCanvas().style.cursor = 'pointer'; });
-  map.on('mouseleave', 'poi', () => { map.getCanvas().style.cursor = ''; });
+  for (const layer of ['poi', 'towers']) {
+    map.on('mouseenter', layer, () => { map.getCanvas().style.cursor = 'pointer'; });
+    map.on('mouseleave', layer, () => { map.getCanvas().style.cursor = ''; });
+  }
 
   map.on('moveend', loadPois);
+  map.on('idle', findBuildings);
   loadPois();
   if (!testWalk) startGps();
 });
@@ -113,7 +161,7 @@ map.on('load', () => {
 // A place near the click opens its card. Otherwise, with Test walk on, the player moves there.
 function onMapClick({ point, lngLat }) {
   const slop = 8; // px, for fingers
-  const hits = map.queryRenderedFeatures([[point.x - slop, point.y - slop], [point.x + slop, point.y + slop]], { layers: ['poi', 'poi-label'] });
+  const hits = map.queryRenderedFeatures([[point.x - slop, point.y - slop], [point.x + slop, point.y + slop]], { layers: ['poi', 'poi-label', 'towers'] });
   const away = p => { const at = map.project([p.lon, p.lat]); return Math.hypot(at.x - point.x, at.y - point.y); };
   const near = hits.map(f => pois.get(f.properties.id)).filter(Boolean).sort((a, b) => away(a) - away(b))[0];
   if (near) return play.openCard(near);

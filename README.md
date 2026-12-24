@@ -14,6 +14,8 @@ magic-link auth, and a MapLibre page that shows a stylized map and the POIs arou
 - **MapLibre GL JS** on the web, with our own cartoon-style map (`server/web/style.json`) drawn on
   **OpenFreeMap** vector tiles (free, no API key, OpenMapTiles schema). Because the style is ours, the
   look (colours, 3D buildings, which labels show) is fully editable, and the same style JSON works in MapLibre Native on iOS.
+  A place's own building is painted in its category colour, and a place on open ground gets a Lego-style block tower that
+  grows with its light level (`server/web/tower.js`).
 
 ## Run it
 
@@ -66,7 +68,7 @@ Open http://localhost:3000. No sign-in is needed, and progress is saved in the b
 
 The rules are in `server/web/game.js`, and the numbers to tune (the level and Shadow tables, hand bonuses, reach,
 recipe chance, potion effects, the recipe table, XP and practice rewards) are the constants at its top. Test them from `server/` with
-`node --test web/game.test.mjs tools/balance.test.mjs`. `node tools/balance.mjs` prints the win chances for every level;
+`node --test web/game.test.mjs web/tower.test.mjs tools/balance.test.mjs`. `node tools/balance.mjs` prints the win chances for every level;
 run it before and after changing the numbers (see its first lines). The monsters and their names are in `server/web/monster.js`.
 All the rules, and why they are that way, are in [docs/game-design.md](docs/game-design.md).
 

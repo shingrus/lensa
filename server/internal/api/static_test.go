@@ -29,7 +29,7 @@ func TestHealthVersion(t *testing.T) {
 
 func TestStaticCaching(t *testing.T) {
 	seen := map[string]bool{}
-	for _, path := range []string{"/", "/app.js", "/game.js", "/play.js", "/monster.js", "/app.css", "/style.json"} {
+	for _, path := range []string{"/", "/app.js", "/game.js", "/play.js", "/monster.js", "/tower.js", "/app.css", "/style.json"} {
 		res := serveStatic(path, "")
 		tag := res.Header().Get("ETag")
 		if res.Code != 200 || res.Header().Get("Cache-Control") != "no-cache" || len(tag) < 3 || tag[0] != '"' || seen[tag] {
