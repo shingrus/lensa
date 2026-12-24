@@ -73,6 +73,7 @@ button:disabled { cursor: default; }
 .level .bar-label { font-size: 12px; }
 .level .track { height: 8px; }
 .level .fill { background: var(--accent); }
+.lit { margin-top: 2px; font-size: 11px; white-space: nowrap; color: #5f6b66; }
 .active { min-height: 18px; margin-top: 4px; font-weight: 700; font-size: 13px; line-height: 18px; color: #4b5563; }
 /* The card sits on the bottom edge, so everything under the dice must keep its height or they would
    move: play.js keeps this part as tall as it was when the fight started, with Leave at its end. */

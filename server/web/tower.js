@@ -9,11 +9,10 @@ export const CAP_WIDTH = 11, CAP_HEIGHT = 1.2;
 export const STUD_OFFSET = 2.75, STUD_RADIUS = 1.8, STUD_HEIGHT = 1.1;
 export const PLATE_STUD_OFFSET = 6.4, PLATE_STUD_RADIUS = 1.3, PLATE_STUD_HEIGHT = 0.8;
 
-const LIT_PLATE = '#f4f1ea', DARK_PLATE = '#b8bdba';
-const DARK_BRICK_COLORS = ['#9aa19e', '#aab0ad'];
+const PLATE_COLOR = '#f4f1ea';
 const LAMP_COLOR = '#ffd23a', CAP_COLOR = '#fffdf5';
-const TINT = 0.25; // how far every second lit brick is mixed towards white
-// A dark place's building is mixed this far towards the pale tone. A lit one starts this far towards
+const TINT = 0.25; // how far every second brick is mixed towards white
+// A dark place's building or tower is mixed this far towards the pale tone. A lit one starts this far towards
 // white and loses a step per light level, down to its full colour.
 const PALE = '#eeeae2', DARK_PALENESS = 0.45, LIT_PALENESS = 0.35, PALENESS_PER_LIGHT = 0.035, FULL_COLOR_LIGHT = 10;
 
@@ -71,11 +70,11 @@ export function towerFeatures(place, light, color) {
   };
 
   const lit = light > 0;
-  const plate = lit ? LIT_PLATE : DARK_PLATE;
-  let top = block(PLATE_WIDTH, 0, PLATE_HEIGHT, plate);
-  studs(PLATE_STUD_OFFSET, PLATE_STUD_RADIUS, top, PLATE_STUD_HEIGHT, plate);
+  let top = block(PLATE_WIDTH, 0, PLATE_HEIGHT, PLATE_COLOR);
+  studs(PLATE_STUD_OFFSET, PLATE_STUD_RADIUS, top, PLATE_STUD_HEIGHT, PLATE_COLOR);
 
-  const colors = lit ? [color, mix(color, '#ffffff', TINT)] : DARK_BRICK_COLORS;
+  const brick = lit ? color : paintColor(color, 0);
+  const colors = [brick, mix(brick, '#ffffff', TINT)];
   const bricks = lit ? LIT_BRICKS + Math.floor(Math.min(light, LIGHT_CAP) / LIGHT_PER_BRICK) : DARK_BRICKS;
   let topColor;
   for (let i = 0; i < bricks; i++) {

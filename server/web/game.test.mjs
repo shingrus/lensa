@@ -205,6 +205,14 @@ test('reach is 60 m', () => {
   assert.ok(!g.canFight(place, null));
 });
 
+test('the lit summary counts the lit places and adds up their light', () => {
+  const summary = places => g.litSummary({ ...g.newProgress(), places });
+  assert.deepEqual(summary({}), { places: 0, light: 0 });
+  assert.deepEqual(summary({ 1: { beaten: 2 } }), { places: 0, light: 0 });
+  assert.deepEqual(summary({ 1: { light: 1 }, 2: { light: 4, beaten: 1 }, 3: { light: 7 } }), { places: 3, light: 12 });
+  assert.deepEqual(summary({ 1: { light: 0 }, 2: { light: 3 }, 3: { beaten: 1 } }), { places: 1, light: 3 });
+});
+
 // This many places, all lit at level 1.
 const litPlaces = count => ({ ...g.newProgress(), places: Object.fromEntries(Array.from({ length: count }, (_, i) => [i + 1, { light: 1 }])) });
 const HOUR = 60 * 60 * 1000;

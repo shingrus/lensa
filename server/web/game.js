@@ -339,13 +339,16 @@ export function canFight(place, playerPos) {
   return !!playerPos && distanceM(playerPos, [place.lon, place.lat]) <= ACTION_RADIUS_M;
 }
 
+// How many places are lit, and their light levels added up.
+export function litSummary(progress) {
+  const lights = Object.values(progress.places).map(place => place.light ?? 0).filter(light => light > 0);
+  return { places: lights.length, light: sum(lights) };
+}
+
 // --- practice ---
 
 // How many practice fights an hour the lit places give together.
-export function practicePool(progress) {
-  const lit = Object.values(progress.places).filter(place => place.light >= 1).length;
-  return PRACTICES_PER_HOUR + Math.floor(lit / PLACES_PER_PRACTICE);
-}
+export const practicePool = progress => PRACTICES_PER_HOUR + Math.floor(litSummary(progress).places / PLACES_PER_PRACTICE);
 
 // now is in ms, as from Date.now(), here and below.
 const recentPractices = (progress, now) => (progress.practices ?? []).filter(t => now - t < PRACTICE_WINDOW_MS);

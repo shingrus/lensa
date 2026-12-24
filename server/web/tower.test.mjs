@@ -74,6 +74,15 @@ test('every feature carries the place id and is a closed polygon ring', () => {
   }
 });
 
+test('a dark tower is a softer shade of its category colour, on a pale plate', () => {
+  const p = parts(0);
+  assert.deepEqual(p.bricks.map(f => f.properties.color), ['#8cb1ed', '#a9c5f2']); // paintColor, then 25% to white
+  assert.equal(p.bricks[0].properties.color, t.paintColor(COLOR, 0));
+  for (const f of [...p.plate, ...p.plateStuds]) assert.equal(f.properties.color, '#f4f1ea');
+  const bricksOf = color => t.towerFeatures(place, 0, color).filter(f => Math.abs(span(f, 0) * perLon - t.BRICK_WIDTH) < 0.01).map(f => f.properties.color);
+  assert.notDeepEqual(bricksOf('#e74c3c'), bricksOf(COLOR));
+});
+
 test('the footprint of a brick is about 11 m wide', () => {
   const brick = parts(0).bricks[0];
   assert.ok(Math.abs(span(brick, 0) * perLon - 11) < 0.11);

@@ -185,7 +185,12 @@ export function initPlay({ getPlayer, getPlaces, onLightChange, onCollect }) {
   }
   renderDot();
 
-  const renderLevel = () => $('level').replaceChildren(levelBar(progress.xp));
+  // The level bar and, under it, the lit places.
+  const renderLevel = () => {
+    const { places, light } = game.litSummary(progress);
+    $('level').replaceChildren(levelBar(progress.xp),
+      h('div', { class: 'lit' }, `Lit places: ${places}${places ? ` · total light ${light}` : ''}`));
+  };
   renderLevel();
   const myLevel = () => game.playerLevel(progress.xp).level;
 
