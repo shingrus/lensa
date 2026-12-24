@@ -588,11 +588,17 @@ export function initPlay({ getPlayer, getPlaces, onLightChange, onCollect }) {
 
   return {
     light: id => game.lightOf(progress, id),
+    base: () => progress.base,
+    channels: () => game.channels(progress),
     openCard(place) {
       sheet = { type: 'card', place };
       renderSheet();
     },
-    placesLoaded: collect,
+    placesLoaded() {
+      const next = game.rememberPlaces(progress, getPlaces());
+      if (next !== progress) save(next);
+      collect();
+    },
     // Redraw the open card only when its text changes, so GPS updates don't replace a button mid-tap.
     playerMoved() {
       collect();

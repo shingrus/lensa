@@ -283,11 +283,15 @@ export function newProgress() {
     potions: zeros(Object.keys(RECIPES)),
     // place id -> { light, beaten, collected }: the light level, the Shadows beaten towards the next
     // one, and the day ('YYYY-MM-DD') of the last daily ingredient. A place with no light isn't lit.
+    // A lit one also has `at`, [lon, lat], so it can be drawn when off screen. `base`, { id, at }, is
+    // added with the first place lit.
     places: {},
     practices: [], // start times (ms) of the practice fights of the last hour, oldest first
     xp: 0,
   };
 }
+
+const isPoint = at => Array.isArray(at) && at.length === 2 && at.every(Number.isFinite);
 
 // Rebuilds progress from saved data, dropping anything that doesn't fit.
 export function restoreProgress(data) {
@@ -306,10 +310,13 @@ export function restoreProgress(data) {
     if (Number.isInteger(light) && light >= 1 && light <= MAX_SHADOW) {
       place.light = light;
       if (/^\d{4}-\d{2}-\d{2}$/.test(saved.collected)) place.collected = saved.collected;
+      if (isPoint(saved.at)) place.at = [...saved.at];
     }
     if (Number.isInteger(beaten) && beaten > 0 && beaten < SHADOWS_PER_LIGHT) place.beaten = beaten;
     if (Object.keys(place).length) progress.places[id] = place;
   }
+  const { id: baseId, at: baseAt } = data?.base ?? {};
+  if (Number.isInteger(baseId) && isPoint(baseAt)) progress.base = { id: baseId, at: [...baseAt] };
   if (Array.isArray(data?.practices)) {
     progress.practices = data.practices.filter(Number.isFinite).sort((a, b) => a - b).slice(-50);
   }
@@ -345,6 +352,30 @@ export function litSummary(progress) {
   return { places: lights.length, light: sum(lights) };
 }
 
+// --- the Base and its light channels ---
+
+// Fills in what saves from before the Base lack, from the places now loaded: where the lit ones are, and
+// if there is no Base yet, the brightest of them (then the lowest id).
+export function rememberPlaces(progress, pois) {
+  let next = progress;
+  for (const { id, lon, lat } of pois) {
+    const saved = next.places[id];
+    if (saved?.light > 0 && !saved.at && isPoint([lon, lat])) next = mark(next, id, { at: [lon, lat] });
+  }
+  if (next.base) return next;
+  const [best] = Object.entries(next.places).filter(([, place]) => place.light > 0 && place.at)
+    .sort(([a, p], [b, q]) => q.light - p.light || a - b);
+  return best ? { ...next, base: { id: Number(best[0]), at: best[1].at } } : next;
+}
+
+// One line of light from the Base to every other lit place whose position is known.
+export function channels({ base, places }) {
+  if (!base) return [];
+  return Object.entries(places)
+    .filter(([id, place]) => place.light > 0 && place.at && Number(id) !== base.id)
+    .map(([id, { at, light }]) => ({ id: Number(id), from: base.at, to: at, light }));
+}
+
 // --- practice ---
 
 // How many practice fights an hour the lit places give together.
@@ -366,12 +397,16 @@ export const canPractice = (progress, id, now) => lightOf(progress, id) > 0 && p
 
 const mark = (progress, id, values) => ({ ...progress, places: { ...progress.places, [id]: { ...progress.places[id], ...values } } });
 
-// Counts a real win at a place. The last Shadow of the set lights it to that Shadow's level.
-function countShadow(progress, id, level) {
+// Counts a real win at a place. The last Shadow of the set lights it to that Shadow's level, and the first
+// place ever lit becomes the Base.
+function countShadow(progress, { id, lon, lat }, level) {
   const beaten = beatenOf(progress, id) + 1;
   if (beaten < SHADOWS_PER_LIGHT) return mark(progress, id, { beaten });
   const { beaten: _, ...place } = progress.places[id] ?? {};
-  return { ...progress, places: { ...progress.places, [id]: { ...place, light: level } } };
+  const at = isPoint([lon, lat]) ? [lon, lat] : null;
+  const next = { ...progress, places: { ...progress.places, [id]: { ...place, light: level, ...(at && { at }) } } };
+  if (!place.light && at && !next.base) next.base = { id, at };
+  return next;
 }
 
 // Uses up one practice fight, as it starts.
@@ -440,7 +475,7 @@ export function claimWin(progress, fight, place, rng = Math.random) {
   const xp = practice ? Math.ceil(full / PRACTICE_XP_SHARE) : full;
   const ingredient = !practice || rng() < PRACTICE_INGREDIENT_CHANCE ? ingredientFor(place, rng) : null;
   const next = {
-    ...(practice ? progress : countShadow(progress, place.id, level)),
+    ...(practice ? progress : countShadow(progress, place, level)),
     ingredients: ingredient ? gain(progress, ingredient, 1) : progress.ingredients,
     xp: progress.xp + xp,
   };

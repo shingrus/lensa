@@ -58,6 +58,8 @@ Open http://localhost:3000. No sign-in is needed, and progress is saved in the b
    (up to 20), which brings more dice, rerolls, health and damage. A lit place then has a stronger Shadow waiting,
    gives its ingredient once a day when you come near, and allows practice fights from anywhere:
    3 an hour, plus 1 for every 5 lit places, shared by all lit places.
+   The first place you light becomes your **Base**, and a line of light runs from it to every other lit place,
+   brighter with its light level. It is only a picture and changes no rules.
 4. **Brew.** Open **Base**. **Brew** lists the potions you know how to make, and a dot on the button means one can be
    made now. You start with 2 Herb, enough for a Tonic. **Recipe book** has all 13 recipes: Tonic and Fire are known,
    the others are found a piece at a time.

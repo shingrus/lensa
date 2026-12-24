@@ -683,3 +683,50 @@ test('names are letters only, and the level keeps the look but makes it meaner',
     for (const level of [1, 2, 3]) assert.doesNotMatch(m.monsterMarkup(m.monsterTraits(place, level)), /NaN|undefined|Infinity/);
   }
 });
+
+const spot = (id, more = {}) => ({ id, category: 'food', lon: -0.1 - id / 1000, lat: 51.5, ...more });
+const at = id => [spot(id).lon, spot(id).lat];
+// Three real wins at a place.
+const light = (progress, place) => [1, 1, 1].reduce(p => g.claimWin(p, won(1), place, seq(0.9)).progress, progress);
+
+test('the first place lit becomes the Base and stays it, and lit places remember where they are', () => {
+  const two = g.claimWin(g.claimWin(g.newProgress(), won(1), spot(7), seq(0.9)).progress, won(1), spot(7), seq(0.9)).progress;
+  assert.equal(two.base, undefined);
+  const first = light(g.newProgress(), spot(7));
+  assert.deepEqual(first.places[7], { light: 1, at: at(7) });
+  assert.deepEqual(first.base, { id: 7, at: at(7) });
+  const second = light(first, spot(3));
+  assert.deepEqual(second.places[3].at, at(3));
+  assert.deepEqual(second.base, first.base);
+});
+
+test('an old save learns where its lit places are, and takes the brightest as the Base', () => {
+  const old = { ...g.newProgress(), places: { 2: { light: 1 }, 5: { light: 4 }, 9: { light: 4 }, 11: { light: 8 }, 12: { beaten: 2 } } };
+  const next = g.rememberPlaces(old, new Map([9, 2, 5, 12, 13].map(id => [id, spot(id)])).values());
+  assert.deepEqual(next.places, { 2: { light: 1, at: at(2) }, 5: { light: 4, at: at(5) }, 9: { light: 4, at: at(9) }, 11: { light: 8 }, 12: { beaten: 2 } });
+  assert.deepEqual(next.base, { id: 5, at: at(5) }); // 11 is brighter, but nobody knows where it is
+  assert.equal(g.rememberPlaces(next, [spot(2), spot(5)]), next);
+  assert.deepEqual(g.rememberPlaces(next, [spot(11)]).base, next.base);
+  assert.equal(g.rememberPlaces(old, []), old);
+  const fresh = g.newProgress();
+  assert.equal(g.rememberPlaces(fresh, [spot(1)]), fresh);
+});
+
+test('a channel runs from the Base to every other lit place that has a position', () => {
+  const places = { 1: { light: 2, at: at(1) }, 2: { light: 5, at: at(2) }, 3: { light: 1 }, 4: { beaten: 1 } };
+  assert.deepEqual(g.channels({ ...g.newProgress(), places }), []);
+  assert.deepEqual(g.channels({ ...g.newProgress(), places, base: { id: 1, at: at(1) } }), [{ id: 2, from: at(1), to: at(2), light: 5 }]);
+});
+
+test('positions and the Base are restored, and malformed ones dropped', () => {
+  const places = { 1: { light: 2, at: at(1) } };
+  const saved = g.restoreProgress({ places, base: { id: 1, at: at(1) } });
+  assert.deepEqual([saved.places, saved.base], [places, { id: 1, at: at(1) }]);
+  for (const bad of [undefined, null, 'x', [], [1], [1, 2, 3], ['1', 2], [NaN, 2], [1, Infinity]]) {
+    const got = g.restoreProgress({ places: { 1: { light: 2, at: bad } }, base: { id: 1, at: bad } });
+    assert.deepEqual([got.places, 'base' in got], [{ 1: { light: 2 } }, false]);
+  }
+  for (const base of [null, 5, 'x', { at: at(1) }, { id: '1', at: at(1) }, { id: NaN, at: at(1) }]) {
+    assert.equal('base' in g.restoreProgress({ base }), false);
+  }
+});

@@ -81,6 +81,21 @@ function drawPois() {
     { type: 'Feature', properties: { ...p, light: play.light(p.id) }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } })) });
   shown = ''; // the places or their light changed
   showPlaces();
+  showChannels();
+}
+
+let channelsShown = ''; // the Base and lines drawn now
+// From saved progress, not the places loaded, so lines reach places off screen.
+function showChannels() {
+  if (!map.getSource('channels')) return;
+  const base = play.base(), lines = play.channels();
+  const next = JSON.stringify([base, lines]);
+  if (next === channelsShown) return;
+  channelsShown = next;
+  map.getSource('channels').setData({ type: 'FeatureCollection', features: lines.map(({ from, to, light }) => (
+    { type: 'Feature', properties: { light }, geometry: { type: 'LineString', coordinates: [from, to] } })) });
+  map.getSource('base').setData({ type: 'FeatureCollection', features: base
+    ? [{ type: 'Feature', properties: { id: base.id }, geometry: { type: 'Point', coordinates: base.at } }] : [] });
 }
 
 const buildings = new Map(); // place id -> the building parts it is in, [] on open ground
@@ -147,6 +162,15 @@ map.on('load', () => {
   // Lit places glow gold, more the higher their light, up to level 10; the others are a little dimmed.
   const glow = (size, perLevel) => ['+', size, ['*', ['min', ['get', 'light'], 10], perLevel]];
   map.addLayer({ id: 'poi-glow', type: 'circle', source: 'pois', filter: lit, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, glow(8, 0.6), 18, glow(30, 2)], 'circle-color': '#ffd000', 'circle-blur': 0.6, 'circle-opacity': ['interpolate', ['linear'], ['get', 'light'], 1, 0.75, 10, 1], 'circle-pitch-alignment': 'map' } });
+  // Light channels lie on the ground, under the buildings: a wide faint glow and a brighter core.
+  map.addSource('channels', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  for (const [id, near, far, blur, opacity] of [['channels-glow', glow(4, 0.6), glow(14, 2), 6, [0.15, 0.35]], ['channels', glow(1.5, 0.25), glow(5, 0.7), 1.5, [0.6, 0.95]]]) {
+    map.addLayer({ id, type: 'line', source: 'channels', layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': '#ffd000', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, near, 18, far], 'line-blur': blur, 'line-opacity': ['interpolate', ['linear'], ['get', 'light'], 1, opacity[0], 10, opacity[1]] } }, 'building-3d');
+  }
+  // The Base is also a place, so its ring goes under the place's dot.
+  map.addSource('base', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addLayer({ id: 'base', type: 'circle', source: 'base', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 8, 18, 22], 'circle-color': '#fff', 'circle-stroke-color': '#f5a800', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 12, 3, 18, 7], 'circle-pitch-alignment': 'map' } });
   map.addLayer({ id: 'poi-halo', type: 'circle', source: 'pois', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 4, 18, 16], 'circle-color': color, 'circle-opacity': 0.2, 'circle-pitch-alignment': 'map' } });
   map.addLayer({ id: 'poi', type: 'circle', source: 'pois', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 2.5, 18, 9], 'circle-color': ['case', lit, '#fff3a0', color], 'circle-opacity': ['case', lit, 1, 0.75], 'circle-stroke-color': ['case', lit, '#f5a800', '#fff'], 'circle-stroke-width': ['case', lit, 4, 2.5] } });
   map.addSource('towers', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
@@ -155,8 +179,13 @@ map.on('load', () => {
     layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': 12, 'text-offset': [0, 1.3], 'text-anchor': 'top', 'text-optional': true },
     paint: { 'text-color': '#23422f', 'text-halo-color': '#fff', 'text-halo-width': 2 } });
 
+  map.addLayer({ id: 'base-label', type: 'symbol', source: 'base',
+    layout: { 'text-field': 'Base', 'text-font': ['Noto Sans Bold'], 'text-size': 14, 'text-offset': [0, -1.6], 'text-anchor': 'bottom', 'text-allow-overlap': true },
+    paint: { 'text-color': '#8a5a00', 'text-halo-color': '#fff', 'text-halo-width': 2 } });
+  showChannels();
+
   map.on('click', onMapClick);
-  for (const layer of ['poi', 'towers', 'painted']) {
+  for (const layer of ['poi', 'towers', 'painted', 'base', 'base-label']) {
     map.on('mouseenter', layer, () => { map.getCanvas().style.cursor = 'pointer'; });
     map.on('mouseleave', layer, () => { map.getCanvas().style.cursor = ''; });
   }
@@ -170,7 +199,7 @@ map.on('load', () => {
 // A place near the click opens its card. Otherwise, with Test walk on, the player moves there.
 function onMapClick({ point, lngLat }) {
   const slop = 8; // px, for fingers
-  const hits = map.queryRenderedFeatures([[point.x - slop, point.y - slop], [point.x + slop, point.y + slop]], { layers: ['poi', 'poi-label', 'towers', 'painted'] });
+  const hits = map.queryRenderedFeatures([[point.x - slop, point.y - slop], [point.x + slop, point.y + slop]], { layers: ['poi', 'poi-label', 'towers', 'painted', 'base', 'base-label'] });
   const away = p => { const at = map.project([p.lon, p.lat]); return Math.hypot(at.x - point.x, at.y - point.y); };
   const near = hits.map(f => pois.get(f.properties.id)).filter(Boolean).sort((a, b) => away(a) - away(b))[0];
   if (near) return play.openCard(near);
@@ -189,8 +218,8 @@ async function loadPois() {
   if (!res.ok) return status('Could not load POIs');
   const body = await res.json();
   pois = new Map(body.pois.map(p => [p.id, p]));
+  play.placesLoaded(); // first, so what it remembers is drawn
   drawPois();
-  play.placesLoaded();
   status(`${pois.size} POIs in view${testWalk ? '. Test walk: click the map to move.' : ''}`);
 }
 

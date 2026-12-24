@@ -112,6 +112,9 @@ better hand never does less than a worse one.
 Beating 3 Shadows at a place lights it. A lit place has a **light level**: the level of the Shadow that
 completed its last set of 3. A brighter glow on the map means a higher level.
 
+The first place you light becomes your Base, and a line of light runs from the Base to every other lit place,
+brighter with its light level. It is only a picture and changes no rules.
+
 A lit place gives you three things:
 
 - **A daily ingredient.** Once a day, when you come within 60 m, with no fight: 1, plus 1 more for every
