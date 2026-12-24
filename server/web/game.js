@@ -28,7 +28,10 @@ export const SHADOWS_PER_LIGHT = 3; // real wins at a place for each new light l
 export const XP_PER_SHADOW_LEVEL = 10; // for a real win
 export const PRACTICE_XP_SHARE = 4; // a practice win gives a quarter of that, rounded up
 export const LOSS_XP_SHARE = 0.2; // a lost real fight gives this much of a win's XP, rounded up
-export const PRACTICE_INGREDIENT_CHANCE = 0.5;
+export const PRACTICE_INGREDIENT_CHANCE = 0.2;
+export const PRACTICES_PER_HOUR = 3; // practice fights, shared by all lit places
+export const PLACES_PER_PRACTICE = 5; // one more an hour for every so many lit places
+export const PRACTICE_WINDOW_MS = 60 * 60 * 1000;
 export const DAILY_LIGHT_STEP = 5; // one more daily ingredient for every so many light levels
 // What a hand adds to the sum of all the dice.
 export const PAIR_BONUS = 10;
@@ -278,10 +281,10 @@ export function newProgress() {
     ingredients: { ...zeros(Object.keys(INGREDIENTS)), herb: STARTER_HERBS },
     pieces: zeros(Object.keys(RECIPES)),
     potions: zeros(Object.keys(RECIPES)),
-    // place id -> { light, beaten, practiced, collected }: the light level, the Shadows beaten towards
-    // the next one, and the days ('YYYY-MM-DD') of the last practice fight and daily ingredient.
-    // A place with no light isn't lit.
+    // place id -> { light, beaten, collected }: the light level, the Shadows beaten towards the next
+    // one, and the day ('YYYY-MM-DD') of the last daily ingredient. A place with no light isn't lit.
     places: {},
+    practices: [], // start times (ms) of the practice fights of the last hour, oldest first
     xp: 0,
   };
 }
@@ -302,12 +305,13 @@ export function restoreProgress(data) {
     const place = {};
     if (Number.isInteger(light) && light >= 1 && light <= MAX_SHADOW) {
       place.light = light;
-      for (const key of ['practiced', 'collected']) {
-        if (/^\d{4}-\d{2}-\d{2}$/.test(saved[key])) place[key] = saved[key];
-      }
+      if (/^\d{4}-\d{2}-\d{2}$/.test(saved.collected)) place.collected = saved.collected;
     }
     if (Number.isInteger(beaten) && beaten > 0 && beaten < SHADOWS_PER_LIGHT) place.beaten = beaten;
     if (Object.keys(place).length) progress.places[id] = place;
+  }
+  if (Array.isArray(data?.practices)) {
+    progress.practices = data.practices.filter(Number.isFinite).sort((a, b) => a - b).slice(-50);
   }
   // Older saves only list the places won: they are lit at level 1.
   const won = Object.entries(data?.won ?? {}).filter(([, value]) => value === true);
@@ -335,8 +339,27 @@ export function canFight(place, playerPos) {
   return !!playerPos && distanceM(playerPos, [place.lon, place.lat]) <= ACTION_RADIUS_M;
 }
 
-// today is a 'YYYY-MM-DD' day, here and below.
-export const canPractice = (progress, id, today) => lightOf(progress, id) > 0 && progress.places[id].practiced !== today;
+// --- practice ---
+
+// How many practice fights an hour the lit places give together.
+export function practicePool(progress) {
+  const lit = Object.values(progress.places).filter(place => place.light >= 1).length;
+  return PRACTICES_PER_HOUR + Math.floor(lit / PLACES_PER_PRACTICE);
+}
+
+// now is in ms, as from Date.now(), here and below.
+const recentPractices = (progress, now) => (progress.practices ?? []).filter(t => now - t < PRACTICE_WINDOW_MS);
+
+export const practicesLeft = (progress, now) => Math.max(0, practicePool(progress) - recentPractices(progress, now).length);
+
+// When a practice fight comes back, or null while there is one left.
+export function nextPracticeAt(progress, now) {
+  if (practicesLeft(progress, now)) return null;
+  const used = recentPractices(progress, now);
+  return used[used.length - practicePool(progress)] + PRACTICE_WINDOW_MS;
+}
+
+export const canPractice = (progress, id, now) => lightOf(progress, id) > 0 && practicesLeft(progress, now) > 0;
 
 const mark = (progress, id, values) => ({ ...progress, places: { ...progress.places, [id]: { ...progress.places[id], ...values } } });
 
@@ -348,13 +371,16 @@ function countShadow(progress, id, level) {
   return { ...progress, places: { ...progress.places, [id]: { ...place, light: level } } };
 }
 
-// Uses up the day's practice fight at a place, as the fight starts.
-export const usePractice = (progress, id, today) => canPractice(progress, id, today) ? mark(progress, id, { practiced: today }) : progress;
+// Uses up one practice fight, as it starts.
+export const usePractice = (progress, id, now) => canPractice(progress, id, now)
+  ? { ...progress, practices: [...recentPractices(progress, now), now] }
+  : progress;
 
 export const dailyAmount = light => 1 + Math.floor(light / DAILY_LIGHT_STEP);
 
 const gain = (progress, ingredient, amount) => ({ ...progress.ingredients, [ingredient]: progress.ingredients[ingredient] + amount });
 
+// today is a 'YYYY-MM-DD' day.
 // A lit place in reach gives its ingredient once a day. Returns { progress, reward }; reward is null
 // when there is nothing to collect.
 export function collectDaily(progress, place, playerPos, today, rng = Math.random) {

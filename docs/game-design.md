@@ -116,25 +116,28 @@ A lit place gives you three things:
 
 - **A daily ingredient.** Once a day, when you come within 60 m, with no fight: 1, plus 1 more for every
   5 light levels.
-- **A practice fight**, once a day, from anywhere.
+- **Practice fights** from anywhere, from a pool shared by all lit places, see below.
 - **Stronger Shadows** to beat on the spot; every 3 raise the light level.
 
 ### Practice fight
 
 For playing at home. Real progress still needs a walk.
 
-- At any place you have lit, from anywhere, once per place per day.
+- At any place you have lit, from anywhere.
+- All lit places share one pool: 3 practice fights an hour, plus 1 for every 5 lit places, counted over
+  the last 60 minutes. This gives a short session every hour at home, and every lit place counts towards
+  a bigger pool.
 - Against a Shadow of the place's light level, never a stronger one.
-- A win gives a quarter of the XP of a real win, rounded up, and the place's ingredient on half of the wins.
+- A win gives a quarter of the XP of a real win, rounded up, and the place's ingredient on about 1 win in 5.
   No recipe pieces, and the light level doesn't rise. A lost practice fight gives nothing.
 - Potions can be used and are spent as usual.
-- The day's practice fight is used up when it starts, so a loss or leaving uses it too.
+- A practice fight counts from when it starts, so a loss or leaving uses one too.
 
 | | Real fight at the place | Practice fight from home |
 | --- | --- | --- |
 | XP for a win, for example | 40 | 10 |
 | XP for a loss | 8 | none |
-| Ingredient | always 1 | 1 on about half of the wins |
+| Ingredient | always 1 | 1 on about 1 win in 5 |
 | Recipe piece | sometimes | never |
 
 ### Rewards
@@ -240,7 +243,7 @@ Dice and rerolls come only from levels, so nobody is stuck through bad luck.
 | 20 player levels with small steps | Numbers stay readable: at level 20, health is 111 and the damage bonus +35 |
 | Win chances 70% / 45% / 22% for a Shadow at your level, 1 above, 2 above | 70% / 25% / 1% was tried first, but it needs 30% steps, so 20 levels would mean health in the thousands |
 | A place offers Shadows near your level instead of having a fixed level | No weak fights to farm, and your own neighbourhood never runs out |
-| A lit place gives a daily ingredient and a daily practice fight | Before, a lit place was only a trophy. Now a daily route is worth walking, and there is something to do at home |
+| A lit place gives a daily ingredient and adds to the hourly practice fights | Before, a lit place was only a trophy. Now a daily route is worth walking, and there is something to do at home |
 | Practice gives a quarter of the XP and can't raise a light level | Walking must stay clearly better than playing from the couch |
 | All potions come along to every fight | One screen less before each fight; choosing which to use happens in the fight |
 | Tapping a die rerolls it at once | Quicker than choosing dice and pressing a button |
@@ -330,7 +333,7 @@ Places lit, golden squares, your brightest place, and your achievements.
   Titan 21–26. Idea: Ember and Thunder take a share of the Shadow's full health instead of a fixed
   number, tuned so Ember adds about 10 points and Thunder about 20.
 - **Ingredients for a loss (to come back to).** Idea: a lost real fight gives the place's ingredient
-  half of the time, like a practice win. At a 70% win chance that is 0.85 ingredients a fight
+  half of the time. At a 70% win chance that is 0.85 ingredients a fight
   instead of 0.7.
 - **Roll against roll (calculated, not chosen).** Both sides roll and only the loser of the turn takes
   damage. Taking the difference changed little; taking the full roll made rerolls worth 4–12 points

@@ -54,7 +54,8 @@ Open http://localhost:3000. No sign-in is needed, and progress is saved in the b
 3. **Collect.** A win gives XP, an ingredient, and sometimes a recipe piece; a loss gives a little XP. The third Shadow you beat
    at a place lights it, and every 3 more raise its light level. XP raises your level
    (up to 20), which brings more dice, rerolls, health and damage. A lit place then has a stronger Shadow waiting,
-   gives its ingredient once a day when you come near, and offers one practice fight a day from anywhere.
+   gives its ingredient once a day when you come near, and allows practice fights from anywhere:
+   3 an hour, plus 1 for every 5 lit places, shared by all lit places.
 4. **Brew.** Open **Base**. **Brew** lists the potions you know how to make, and a dot on the button means one can be
    made now. You start with 2 Herb, enough for a Tonic. **Recipe book** has all 13 recipes: Tonic and Fire are known,
    the others are found a piece at a time.

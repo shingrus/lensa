@@ -172,7 +172,7 @@ test('a loss, leaving and a practice win do not count towards the light', () => 
 });
 
 test('the count is restored, and a save without it starts at none', () => {
-  const places = { 1: { beaten: 2 }, 2: { light: 4, beaten: 1, practiced: DAY } };
+  const places = { 1: { beaten: 2 }, 2: { light: 4, beaten: 1, collected: DAY } };
   assert.deepEqual(g.restoreProgress({ places }).places, places);
   const old = g.restoreProgress({ places: { 1: { light: 4 } } });
   assert.equal(g.beatenOf(old, 1), 0);
@@ -205,28 +205,80 @@ test('reach is 60 m', () => {
   assert.ok(!g.canFight(place, null));
 });
 
-test('practice: at a lit place, once a day, used up when it starts', () => {
-  const dark = g.newProgress();
-  assert.ok(!g.canPractice(dark, 1, DAY));
-  assert.equal(g.usePractice(dark, 1, DAY), dark);
-  const progress = lit(5);
-  assert.ok(g.canPractice(progress, 1, DAY));
-  const used = g.usePractice(progress, 1, DAY);
-  assert.deepEqual(used.places[1], { light: 5, practiced: DAY });
-  assert.ok(!g.canPractice(used, 1, DAY));
-  assert.equal(g.usePractice(used, 1, DAY), used);
-  assert.ok(g.canPractice(used, 1, '2026-12-24'));
+// This many places, all lit at level 1.
+const litPlaces = count => ({ ...g.newProgress(), places: Object.fromEntries(Array.from({ length: count }, (_, i) => [i + 1, { light: 1 }])) });
+const HOUR = 60 * 60 * 1000;
+const NOW = 1_800_000_000_000;
+// Practises at place 1 at each of these times.
+const practised = (progress, ...times) => times.reduce((p, t) => g.usePractice(p, 1, t), progress);
+
+test('the practice pool is 3, plus 1 for every 5 lit places', () => {
+  for (const [count, pool] of [[1, 3], [4, 3], [5, 4], [9, 4], [10, 5], [35, 10]]) {
+    const progress = litPlaces(count);
+    assert.equal(g.practicePool(progress), pool);
+    assert.equal(g.practicesLeft(progress, NOW), pool);
+    progress.places.a = { beaten: 2 }; // not lit, so it doesn't count
+    progress.places.b = { beaten: 1 };
+    assert.equal(g.practicePool(progress), pool);
+  }
+});
+
+test('practice needs a lit place', () => {
+  for (const dark of [g.newProgress(), { ...g.newProgress(), places: { 1: { beaten: 2 } } }]) {
+    assert.ok(!g.canPractice(dark, 1, NOW));
+    assert.equal(g.usePractice(dark, 1, NOW), dark);
+  }
+});
+
+test('practice: 3 fights with 1 lit place, and each comes back an hour after it started', () => {
+  const two = practised(lit(5), NOW, NOW + 1000);
+  assert.equal(g.practicesLeft(two, NOW + 1000), 1);
+  assert.equal(g.nextPracticeAt(two, NOW + 1000), null);
+  const used = practised(two, NOW + 2000);
+  assert.deepEqual(used.practices, [NOW, NOW + 1000, NOW + 2000]);
+  assert.deepEqual(used.places, { 1: { light: 5 } });
+  assert.ok(!g.canPractice(used, 1, NOW + 3000));
+  assert.equal(g.usePractice(used, 1, NOW + 3000), used);
+  assert.equal(g.nextPracticeAt(used, NOW + 3000), NOW + HOUR);
+  assert.ok(!g.canPractice(used, 1, NOW + HOUR - 1));
+  assert.equal(g.practicesLeft(used, NOW + HOUR), 1);
+  assert.equal(g.nextPracticeAt(used, NOW + HOUR), null);
+  assert.deepEqual(g.usePractice(used, 1, NOW + HOUR).practices, [NOW + 1000, NOW + 2000, NOW + HOUR]);
+});
+
+test('the practice pool is shared by all lit places', () => {
+  let progress = practised(litPlaces(2), NOW, NOW);
+  progress = g.usePractice(progress, 2, NOW);
+  for (const id of [1, 2]) assert.ok(!g.canPractice(progress, id, NOW));
+});
+
+test('next practice when more were used than the pool holds', () => {
+  const progress = { ...lit(1), practices: [NOW, NOW + 1, NOW + 2, NOW + 3, NOW + 4] };
+  assert.equal(g.practicesLeft(progress, NOW + 5), 0);
+  assert.equal(g.nextPracticeAt(progress, NOW + 5), NOW + 2 + HOUR);
+});
+
+test('a save without practices has them all, and junk in them is dropped', () => {
+  const { practices: _, ...old } = lit(1);
+  assert.equal(g.practicesLeft(old, NOW), 3);
+  assert.deepEqual(g.usePractice(old, 1, NOW).practices, [NOW]);
+  const restored = g.restoreProgress({ places: { 1: { light: 2, practiced: DAY } }, practices: [NOW, '5', null, NaN, Infinity, 7] });
+  assert.deepEqual(restored.practices, [7, NOW]);
+  assert.deepEqual(restored.places, { 1: { light: 2 } });
+  for (const practices of [undefined, 5, 'x', {}]) assert.deepEqual(g.restoreProgress({ practices }).practices, []);
+  const many = Array.from({ length: 60 }, (_, i) => i);
+  assert.deepEqual(g.restoreProgress({ practices: many }).practices, many.slice(10));
 });
 
 test('a practice win gives a quarter of the XP, maybe an ingredient, and no piece or light', () => {
   const place = { id: 1, category: 'nature' };
   for (const [light, xp] of [[1, 3], [2, 5], [5, 13], [22, 55]]) {
     const progress = lit(light);
-    const got = g.claimWin(progress, won(light, { practice: true }), place, seq(0.49));
+    const got = g.claimWin(progress, won(light, { practice: true }), place, seq(0.19));
     assert.deepEqual([got.reward.xp, got.reward.ingredient, got.reward.piece], [xp, 'herb', null]);
     assert.equal(got.progress.ingredients.herb, 3);
     assert.deepEqual(got.progress.places, progress.places);
-    const none = g.claimWin(progress, won(light, { practice: true }), place, seq(0.5));
+    const none = g.claimWin(progress, won(light, { practice: true }), place, seq(0.2));
     assert.equal(none.reward.ingredient, null);
     assert.deepEqual(none.progress.ingredients, progress.ingredients);
     assert.equal(none.progress.xp, xp);
@@ -499,13 +551,13 @@ test('spending a potion', () => {
 });
 
 test('saved progress is restored, and junk gives a new game', () => {
-  const progress = { ...stocked(), places: { 5: { light: 3, practiced: DAY, collected: DAY }, 6: { light: 22 } } };
+  const progress = { ...stocked(), places: { 5: { light: 3, collected: DAY }, 6: { light: 22 } }, practices: [1, 2] };
   assert.deepEqual(g.restoreProgress(JSON.parse(JSON.stringify(progress))), progress);
   for (const junk of [null, 'x', 3, [], { potions: { fire: '2' }, won: null, places: null, xp: -5 },
     { places: { 1: null, 2: { light: 0 }, 3: { light: 23 }, 4: { light: '2' } } }]) {
     assert.deepEqual(g.restoreProgress(junk), g.newProgress());
   }
-  assert.deepEqual(g.restoreProgress({ places: { 1: { light: 2, practiced: 5, collected: 'today' } } }).places, { 1: { light: 2 } });
+  assert.deepEqual(g.restoreProgress({ places: { 1: { light: 2, collected: 'today' } } }).places, { 1: { light: 2 } });
 });
 
 test('an old save keeps what it has, lights its won places at level 1 and gets no starting herbs', () => {

@@ -201,11 +201,15 @@ export function initPlay({ getPlayer, getPlaces, onLightChange, onCollect }) {
     return metres <= game.ACTION_RADIUS_M ? '' : `${Math.ceil(metres)} m away, get within ${game.ACTION_RADIUS_M} m`;
   }
 
+  // Such as "2 of 4 left this hour".
+  const practicesText = now => `${game.practicesLeft(progress, now)} of ${game.practicePool(progress)} left this hour`;
+
   function cardView(place) {
     const level = game.waitingLevel(progress, place.id);
     const light = game.lightOf(progress, place.id);
     const seen = look(level, myLevel());
-    const practice = game.canPractice(progress, place.id, today());
+    const now = Date.now();
+    const practice = game.canPractice(progress, place.id, now);
     return [
       header(placeName(place)),
       h('div', { class: 'msg' }, `${place.kind} · ${place.category}`),
@@ -219,7 +223,9 @@ export function initPlay({ getPlayer, getPlaces, onLightChange, onCollect }) {
       button('Fight', () => startBattle(place), { class: 'wide', disabled: !game.canFight(place, getPlayer()), 'data-key': 'fight' }),
       light ? [
         button('Practice', () => startPractice(place), { class: 'ghost wide', disabled: !practice, 'data-key': 'practice' }),
-        h('div', { class: 'msg' }, practice ? `Practice: level ${light}, small rewards` : 'Practice used today'),
+        h('div', { class: 'msg' }, practice
+          ? `Practice: level ${light}, small rewards · ${practicesText(now)}`
+          : `No practice fights left. Next in ${Math.max(1, Math.ceil((game.nextPracticeAt(progress, now) - now) / 60000))} min`),
       ] : null,
     ];
   }
@@ -314,11 +320,11 @@ export function initPlay({ getPlayer, getPlaces, onLightChange, onCollect }) {
     begin(place, game.waitingLevel(progress, place.id), false);
   }
 
-  // From any distance. The day's practice is used up here, however the fight ends.
+  // From any distance. One of the hour's practice fights is used up here, however the fight ends.
   function startPractice(place) {
-    const day = today();
-    if (!game.canPractice(progress, place.id, day)) return renderSheet();
-    save(game.usePractice(progress, place.id, day));
+    const now = Date.now();
+    if (!game.canPractice(progress, place.id, now)) return renderSheet();
+    save(game.usePractice(progress, place.id, now));
     begin(place, game.lightOf(progress, place.id), true);
   }
 
@@ -511,7 +517,7 @@ export function initPlay({ getPlayer, getPlaces, onLightChange, onCollect }) {
         monster(false),
         h('p', {}, battle.message),
         xpLines,
-        fight.practice ? h('p', {}, 'Practice used today.') : [
+        fight.practice ? h('p', {}, `${game.practicesLeft(progress, Date.now())} of ${game.practicePool(progress)} practice fights left this hour.`) : [
           button('Try again', () => startBattle(place), { class: 'wide', disabled: !game.canFight(place, getPlayer()) }),
           h('div', { class: 'msg' }, distanceText(place)),
         ],
